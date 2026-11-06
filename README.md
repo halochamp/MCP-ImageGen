@@ -195,3 +195,7 @@ ratio sequentially (about 12 minutes).
 Everything runs on your machine. Generated pictures stay under `work/` (git-ignored)
 and are never committed; `.gitignore` also blocks common picture file types as a
 safety net.
+
+## License
+
+MIT — see [LICENSE](LICENSE). The Qwen Image weights are not part of this repository and have their own license (see the model card).
