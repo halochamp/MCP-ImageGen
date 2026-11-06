@@ -1,0 +1,1710 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCP-imageGen Studio · Qwen Image 2.1</title>
+  <style>
+    :root {
+      --bg-base: #0a0e17;
+      --bg-surface: #111827;
+      --bg-card: #172136;
+      --bg-card-hover: #1e2b45;
+      --bg-input: #0c1322;
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-focus: #6366f1;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --accent-glow: rgba(99, 102, 241, 0.35);
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --text-main: #f3f4f6;
+      --text-muted: #9ca3af;
+      --text-subtle: #6b7280;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Sarabun", "Helvetica Neue", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      line-height: 1.5;
+      padding-bottom: 60px;
+    }
+
+    /* Top Navigation Bar */
+    header {
+      background: rgba(17, 24, 39, 0.85);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border-subtle);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      padding: 12px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-logo {
+      width: 38px;
+      height: 38px;
+      background: linear-gradient(135deg, #6366f1, #a855f7);
+      border-radius: var(--radius-sm);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      box-shadow: 0 4px 14px var(--accent-glow);
+    }
+
+    .brand-info h1 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-info p {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    .header-status {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .badge-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-subtle);
+    }
+
+    .badge-dot.ready { background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+    .badge-dot.busy { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+    .badge-dot.error { background: var(--rose); box-shadow: 0 0 8px var(--rose); }
+
+    /* Main Container */
+    .container {
+      max-width: 1400px;
+      margin: 24px auto;
+      padding: 0 20px;
+    }
+
+    /* Top Grid: Input Form vs Newly Generated Image */
+    .top-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 24px;
+      margin-bottom: 32px;
+    }
+
+    @media (max-width: 1024px) {
+      .top-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Cards */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .card-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .card-title span {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Form Elements */
+    .form-group {
+      margin-bottom: 18px;
+    }
+
+    .form-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      font-weight: 500;
+      margin-bottom: 6px;
+      color: var(--text-muted);
+    }
+
+    .form-label span.counter {
+      font-size: 0.75rem;
+      color: var(--text-subtle);
+    }
+
+    textarea.prompt-input {
+      width: 100%;
+      height: 120px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 0.95rem;
+      padding: 12px 14px;
+      resize: vertical;
+      transition: all 0.2s;
+    }
+
+    textarea.prompt-input:focus {
+      outline: none;
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px var(--accent-glow);
+    }
+
+    /* Prompt Preset Chips */
+    .chips-container {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .chip {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      border-radius: 999px;
+      font-size: 0.78rem;
+      padding: 4px 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+
+    .chip:hover {
+      background: rgba(99, 102, 241, 0.15);
+      border-color: var(--accent);
+      color: var(--text-main);
+    }
+
+    /* Aspect Ratio Buttons */
+    .presets-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .btn-preset {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 0.8rem;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s;
+    }
+
+    .btn-preset:hover {
+      border-color: var(--border-focus);
+      color: var(--text-main);
+    }
+
+    .btn-preset.active {
+      background: rgba(99, 102, 241, 0.2);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+
+    /* Dual input row */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 12px;
+    }
+
+    input[type="number"], input[type="text"] {
+      width: 100%;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 0.88rem;
+      padding: 8px 12px;
+    }
+
+    input:focus {
+      outline: none;
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 2px var(--accent-glow);
+    }
+
+    .seed-input-wrapper {
+      display: flex;
+      gap: 6px;
+    }
+
+    .btn-icon {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-main);
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+
+    .btn-icon:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--accent);
+    }
+
+    /* Generate Button */
+    .btn-generate {
+      width: 100%;
+      background: linear-gradient(135deg, #6366f1, #8b5cf6);
+      color: #ffffff;
+      border: none;
+      border-radius: var(--radius-md);
+      padding: 14px 20px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 10px;
+      box-shadow: 0 4px 20px var(--accent-glow);
+      transition: all 0.2s;
+    }
+
+    .btn-generate:hover:not(:disabled) {
+      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 24px var(--accent-glow);
+    }
+
+    .btn-generate:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+    }
+
+    /* Live Progress Bar */
+    .progress-box {
+      margin-top: 14px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: none;
+    }
+
+    .progress-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      margin-bottom: 8px;
+    }
+
+    .progress-bar-bg {
+      width: 100%;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #6366f1, #10b981);
+      border-radius: 999px;
+      transition: width 0.3s ease;
+    }
+
+    /* Alert Banner */
+    .alert {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 0.85rem;
+      display: none;
+    }
+
+    .alert.error {
+      background: rgba(244, 63, 94, 0.12);
+      border: 1px solid var(--rose);
+      color: #fecdd3;
+    }
+
+    .alert.success {
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid var(--emerald);
+      color: #a7f3d0;
+    }
+
+    /* Right Column: Newly Generated Image Panel (แถบแสดงรูปภาพที่เพิ่งเจน) */
+    .new-image-panel {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+
+    .candidate-strip {
+      display: none;
+      margin-top: 12px;
+    }
+    .candidate-strip .candidate-head {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    .candidate-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .candidate-btn {
+      position: relative;
+      padding: 0;
+      border: 2px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      background: var(--bg-input);
+      cursor: pointer;
+      overflow: hidden;
+      aspect-ratio: 1 / 1;
+    }
+    .candidate-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .candidate-btn.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
+    .candidate-btn .candidate-num {
+      position: absolute; top: 4px; left: 4px;
+      background: rgba(0, 0, 0, 0.65); color: #fff;
+      font-size: 0.72rem; font-weight: 700;
+      padding: 1px 7px; border-radius: 10px;
+    }
+    .candidate-btn .candidate-seed {
+      position: absolute; bottom: 0; left: 0; right: 0;
+      background: rgba(0, 0, 0, 0.6); color: #fff;
+      font-size: 0.66rem; text-align: center; padding: 2px 0;
+    }
+
+    .preview-container {
+      flex: 1;
+      min-height: 340px;
+      background: var(--bg-input);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+      cursor: pointer;
+    }
+
+    .preview-img {
+      max-width: 100%;
+      max-height: 380px;
+      object-fit: contain;
+      border-radius: var(--radius-md);
+      transition: transform 0.25s ease;
+    }
+
+    .preview-img:hover {
+      transform: scale(1.02);
+    }
+
+    .placeholder-state {
+      text-align: center;
+      padding: 30px;
+      color: var(--text-subtle);
+    }
+
+    .placeholder-icon {
+      font-size: 48px;
+      margin-bottom: 12px;
+      opacity: 0.6;
+    }
+
+    .preview-meta {
+      margin-top: 14px;
+      padding: 14px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      font-size: 0.85rem;
+    }
+
+    .meta-prompt {
+      font-weight: 500;
+      color: var(--text-main);
+      margin-bottom: 10px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .meta-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .meta-tag {
+      background: rgba(255, 255, 255, 0.06);
+      padding: 3px 8px;
+      border-radius: var(--radius-sm);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .meta-tag.highlight {
+      background: rgba(99, 102, 241, 0.2);
+      color: #c7d2fe;
+      border: 1px solid rgba(99, 102, 241, 0.3);
+    }
+
+    .preview-actions {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    .btn-action {
+      background: var(--bg-card-hover);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-main);
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 0.8rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.15s;
+    }
+
+    .btn-action:hover {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    /* Gallery Section (โชว์ภาพในคลัง) */
+    .gallery-section {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+    }
+
+    .gallery-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .gallery-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .gallery-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .search-input {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-main);
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      width: 220px;
+    }
+
+    .select-sort {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-main);
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 18px;
+    }
+
+    .gallery-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: all 0.2s ease;
+      position: relative;
+    }
+
+    .gallery-card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(99, 102, 241, 0.4);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+
+    .gallery-card.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent);
+    }
+
+    .thumb-wrapper {
+      position: relative;
+      width: 100%;
+      padding-top: 100%;
+      background: #000;
+      cursor: pointer;
+      overflow: hidden;
+    }
+
+    .thumb-img {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.3s ease;
+    }
+
+    .thumb-wrapper:hover .thumb-img {
+      transform: scale(1.05);
+    }
+
+    .thumb-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+
+    .thumb-wrapper:hover .thumb-overlay {
+      opacity: 1;
+    }
+
+    .thumb-btn {
+      background: rgba(17, 24, 39, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border-subtle);
+      color: #fff;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 0.75rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .thumb-btn:hover {
+      background: var(--accent);
+    }
+
+    .gallery-card-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
+    }
+
+    .gallery-card-prompt {
+      font-size: 0.82rem;
+      color: var(--text-main);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-height: 2.5em;
+    }
+
+    .gallery-card-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.72rem;
+      color: var(--text-subtle);
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    /* Empty state */
+    .empty-gallery {
+      grid-column: 1 / -1;
+      text-align: center;
+      padding: 60px 20px;
+      color: var(--text-muted);
+    }
+
+    /* Fullscreen Lightbox Modal */
+    .modal {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      background: rgba(0, 0, 0, 0.88);
+      backdrop-filter: blur(12px);
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal.show {
+      display: flex;
+    }
+
+    .modal-content {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      max-width: 1100px;
+      width: 100%;
+      max-height: 92vh;
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+    }
+
+    @media (max-width: 860px) {
+      .modal-content {
+        grid-template-columns: 1fr;
+        max-height: 90vh;
+        overflow-y: auto;
+      }
+    }
+
+    .modal-image-area {
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      position: relative;
+    }
+
+    .modal-img {
+      max-width: 100%;
+      max-height: 80vh;
+      object-fit: contain;
+      border-radius: var(--radius-sm);
+    }
+
+    .modal-info-area {
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-card);
+      overflow-y: auto;
+    }
+
+    .modal-close-btn {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      background: rgba(0, 0, 0, 0.6);
+      border: 1px solid var(--border-subtle);
+      color: #fff;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 18px;
+      z-index: 10;
+    }
+
+    .modal-close-btn:hover {
+      background: var(--rose);
+    }
+
+    /* Toast Notification */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-main);
+      padding: 10px 18px;
+      border-radius: var(--radius-md);
+      font-size: 0.85rem;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transform: translateY(100px);
+      opacity: 0;
+      transition: all 0.25s ease;
+      z-index: 2000;
+    }
+
+    .toast.show {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top App Bar -->
+  <header>
+    <div class="brand">
+      <div class="brand-logo">🎨</div>
+      <div class="brand-info">
+        <h1>MCP-imageGen Studio</h1>
+        <p>Qwen Image 2.1 · 4-bit low-RAM (~6 GB) · Local Engine</p>
+      </div>
+    </div>
+    <div class="header-status">
+      <div class="badge" id="modelStatusBadge">
+        <span class="badge-dot ready" id="statusDot"></span>
+        <span id="statusText">Checking Engine...</span>
+      </div>
+      <div class="badge" id="galleryCountBadge">
+        <span id="galleryCountText">0 Images</span>
+      </div>
+      <button class="btn-icon" onclick="loadGallery()" title="Refresh Gallery">
+        🔄 รีเฟรช
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <div class="container">
+
+    <!-- Upper Section: Input Form & Newly Generated Image -->
+    <div class="top-grid">
+
+      <!-- Left Column: Prompt & Generation Controls (แถบใส่พอมต์เจนรูปภาพ) -->
+      <div class="card">
+        <div class="card-title">
+          <span>✍️ ใส่พอมต์เจนรูปภาพ (Prompt & Parameters)</span>
+          <span style="font-size: 0.8rem; font-weight: normal; color: var(--text-subtle);">
+            Apple Silicon MLX Native
+          </span>
+        </div>
+
+        <form id="genForm" onsubmit="event.preventDefault(); startGeneration();">
+          <!-- Prompt input -->
+          <div class="form-group">
+            <div class="form-label">
+              <span>พอมต์ข้อความ (Prompt)</span>
+              <span class="counter" id="charCounter">0 / 4000 ตัวอักษร</span>
+            </div>
+            <textarea
+              id="promptInput"
+              class="prompt-input"
+              placeholder="พิมพ์คำอธิบายภาพที่ต้องการ เช่น: Editorial product photograph of a matte black coffee grinder on pale oak, soft side light, clean background, 45-degree view"
+              required
+            ></textarea>
+
+            <!-- Prompt suggestion chips -->
+            <div class="chips-container">
+              <span class="chip" onclick="applyPresetPrompt('A quiet mountain lake at sunrise, mist rising, soft warm morning light, photorealistic, 8k')">
+                🏔️ ทะเลสาบยามเช้า
+              </span>
+              <span class="chip" onclick="applyPresetPrompt('ภาพวาดสีน้ำ วัดไทยริมแม่น้ำเจ้าพระยา ยามเย็น แสงอาทิตย์สีส้มอบอุ่น บรรยากาศสงบ')">
+                🌸 วัดไทยริมแม่น้ำ
+              </span>
+              <span class="chip" onclick="applyPresetPrompt('Editorial product photograph of a ceramic teapot on linen tablecloth, soft natural lighting, clean studio background')">
+                🍵 กาน้ำชาคลีนๆ
+              </span>
+              <span class="chip" onclick="applyPresetPrompt('Cyberpunk Bangkok street market at night, neon signs reflections on wet pavement, cinematic atmosphere')">
+                🌃 สตรีทไซเบอร์พังก์
+              </span>
+              <span class="chip" onclick="applyPresetPrompt('Cute fluffy Scottish Fold kitten wearing a cozy knitted scarf, soft macro portrait, studio lighting')">
+                🐱 ลูกแมวน่ารัก
+              </span>
+              <span class="chip" onclick="clearPrompt()" style="color: var(--rose);">
+                ✕ ล้างข้อความ
+              </span>
+            </div>
+          </div>
+
+          <!-- Aspect Ratio Presets -->
+          <div class="form-group">
+            <div class="form-label">
+              <span>ขนาดรูปภาพ (Resolution Presets)</span>
+              <span id="currentDimText">1024 × 1024 px (1:1)</span>
+            </div>
+            <div class="presets-row">
+              <button type="button" class="btn-preset active" onclick="setRatio('1:1', 1024, 1024, this)">
+                1:1 สี่เหลี่ยม<br><small>1024×1024</small>
+              </button>
+              <button type="button" class="btn-preset" onclick="setRatio('4:3', 1152, 864, this)">
+                4:3 แนวนอน<br><small>1152×864</small>
+              </button>
+              <button type="button" class="btn-preset" onclick="setRatio('16:9', 1280, 720, this)">
+                16:9 ไวด์สกรีน<br><small>1280×720</small>
+              </button>
+              <button type="button" class="btn-preset" onclick="setRatio('9:16', 720, 1280, this)">
+                9:16 แนวตั้ง<br><small>720×1280</small>
+              </button>
+            </div>
+
+            <input type="hidden" id="ratioInput" value="1:1" />
+            <input type="hidden" id="widthInput" value="1024" />
+            <input type="hidden" id="heightInput" value="1024" />
+          </div>
+
+          <!-- Seed & Steps -->
+          <div class="grid-2 form-group">
+            <div>
+              <div class="form-label"><span>Seed (เว้นว่าง = สุ่ม)</span></div>
+              <div class="seed-input-wrapper">
+                <input type="number" id="seedInput" placeholder="สุ่ม (Random)" min="0" max="2147483647" />
+                <button type="button" class="btn-icon" onclick="randomizeSeed()" title="Randomize seed">🎲</button>
+                <button type="button" class="btn-icon" onclick="clearSeed()" title="Clear seed">✕</button>
+              </div>
+            </div>
+            <div>
+              <div class="form-label"><span>จำนวน Steps</span></div>
+              <input type="number" id="stepsInput" value="25" min="25" max="40" title="25 ขึ้นไป — น้อยกว่านี้ภาพไม่คม" />
+            </div>
+          </div>
+
+          <!-- One image per run -->
+          <div class="form-group">
+            <div class="form-label"><span>สร้างทีละ 1 ภาพ (ใช้เวลาประมาณ 3 นาที — ดูความคืบหน้าด้านล่าง)</span></div>
+          </div>
+
+          <!-- Submit Button -->
+          <button type="submit" id="btnGenerate" class="btn-generate">
+            <span>✨ เจนรูปภาพ (Generate Image)</span>
+          </button>
+        </form>
+
+        <!-- Live Progress Box -->
+        <div id="progressBox" class="progress-box">
+          <div class="progress-header">
+            <span id="progressMessage">กำลังเตรียมการสร้างภาพ...</span>
+            <span id="progressTimer">0.0s</span>
+          </div>
+          <div class="progress-bar-bg">
+            <div id="progressBar" class="progress-bar-fill"></div>
+          </div>
+        </div>
+
+        <!-- Alert Notification Box -->
+        <div id="alertBox" class="alert"></div>
+      </div>
+
+      <!-- Right Column: Newly Generated Image Bar/Card (แถบแสดงรูปภาพที่เพิ่งเจน) -->
+      <div class="card new-image-panel">
+        <div class="card-title">
+          <span>✨ รูปภาพที่เพิ่งเจน (Newly Generated)</span>
+          <span class="badge" id="activeImgBadge" style="display: none;">
+            <span class="badge-dot ready"></span> Active
+          </span>
+        </div>
+
+        <!-- Image Preview Container -->
+        <div class="preview-container" id="previewContainer" onclick="openActiveInModal()">
+          <div class="placeholder-state" id="previewPlaceholder">
+            <div class="placeholder-icon">🖼️</div>
+            <p>รูปภาพที่เพิ่งสร้างจะปรากฏที่นี่</p>
+            <p style="font-size: 0.78rem; margin-top: 4px;">พร้อมรายละเอียดสเปกและปุ่มดาวน์โหลด</p>
+          </div>
+          <img id="activeImage" class="preview-img" style="display: none;" alt="Preview" />
+        </div>
+
+        <!-- Candidates of the latest batch -->
+        <div id="candidateStrip" class="candidate-strip">
+          <div class="candidate-head" id="candidateHead"></div>
+          <div class="candidate-row" id="candidateRow"></div>
+        </div>
+
+        <!-- Preview Metadata & Actions -->
+        <div id="previewMetaBox" class="preview-meta" style="display: none;">
+          <div class="meta-prompt" id="activePrompt" title="Prompt"></div>
+          <div class="meta-tags">
+            <span class="meta-tag highlight" id="activeDimTag">1024 × 1024</span>
+            <span class="meta-tag" id="activeSeedTag">Seed: -</span>
+            <span class="meta-tag" id="activeTimeTag">เวลา: -</span>
+            <span class="meta-tag" id="activeSizeTag">ขนาดไฟล์: -</span>
+          </div>
+
+          <div class="preview-actions">
+            <button class="btn-action" onclick="openActiveInModal()">
+              🔍 ขยายเต็มจอ
+            </button>
+            <button class="btn-action" onclick="downloadActiveImage()">
+              ⬇️ ดาวน์โหลด
+            </button>
+            <button class="btn-action" onclick="copyActivePrompt()">
+              📋 คัดลอกพอมต์
+            </button>
+            <button class="btn-action" onclick="copyActivePath()">
+              📂 คัดลอก Path
+            </button>
+            <button class="btn-action" onclick="reuseActiveSettings()">
+              🔄 ใช้ค่านี่ซ้ำ
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Bottom Section: Image Gallery / Library (โชว์ภาพในคลัง) -->
+    <div class="gallery-section">
+      <div class="gallery-header">
+        <div class="gallery-title">
+          <span>🖼️ คลังภาพในเครื่อง (Gallery Archive)</span>
+          <span class="badge" id="gallerySummaryBadge">0 รายการ</span>
+        </div>
+
+        <div class="gallery-controls">
+          <input
+            type="text"
+            id="gallerySearch"
+            class="search-input"
+            placeholder="🔍 ค้นหาพอมต์หรือชื่อไฟล์..."
+            oninput="filterGallery()"
+          />
+          <select id="gallerySort" class="select-sort" onchange="sortGallery()">
+            <option value="newest">🕒 ใหม่ล่าสุด (Newest)</option>
+            <option value="oldest">🕰️ เก่าที่สุด (Oldest)</option>
+            <option value="size">📦 ขนาดไฟล์ใหญ่สุด (Size)</option>
+          </select>
+          <button class="btn-icon" onclick="loadGallery()">
+            🔄 รีเฟรช
+          </button>
+        </div>
+      </div>
+
+      <!-- Gallery Grid -->
+      <div class="gallery-grid" id="galleryGrid">
+        <!-- Injected via JavaScript -->
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Fullscreen Lightbox Modal -->
+  <div class="modal" id="imageModal" onclick="onModalBackdropClick(event)">
+    <div class="modal-content" onclick="event.stopPropagation()">
+      <div class="modal-image-area">
+        <button class="modal-close-btn" onclick="closeModal()">✕</button>
+        <img id="modalImg" class="modal-img" src="" alt="Full Preview" />
+      </div>
+      <div class="modal-info-area">
+        <h3 style="font-size: 1.1rem; margin-bottom: 12px;">รายละเอียดรูปภาพ</h3>
+
+        <div style="margin-bottom: 16px;">
+          <div style="font-size: 0.78rem; color: var(--text-subtle); margin-bottom: 4px;">PROMPT</div>
+          <div id="modalPrompt" style="font-size: 0.88rem; line-height: 1.4; max-height: 150px; overflow-y: auto; background: var(--bg-input); padding: 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);"></div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px; font-size: 0.82rem; margin-bottom: 20px;">
+          <div style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.06); padding-bottom: 4px;">
+            <span style="color: var(--text-subtle);">ขนาดภาพ</span>
+            <span id="modalDim" style="font-weight: 600;">-</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.06); padding-bottom: 4px;">
+            <span style="color: var(--text-subtle);">Seed</span>
+            <span id="modalSeed" style="font-weight: 600;">-</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.06); padding-bottom: 4px;">
+            <span style="color: var(--text-subtle);">เวลาประมวลผล</span>
+            <span id="modalTime" style="font-weight: 600;">-</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.06); padding-bottom: 4px;">
+            <span style="color: var(--text-subtle);">ขนาดไฟล์</span>
+            <span id="modalSize" style="font-weight: 600;">-</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.06); padding-bottom: 4px;">
+            <span style="color: var(--text-subtle);">วันที่สร้าง</span>
+            <span id="modalDate" style="font-weight: 600;">-</span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid rgba(255,255,255,0.06); padding-bottom: 4px;">
+            <span style="color: var(--text-subtle);">ชื่อไฟล์</span>
+            <span id="modalFilename" style="font-family: monospace; font-size: 0.75rem; word-break: break-all; color: var(--text-muted);">-</span>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px; margin-top: auto;">
+          <button class="btn-action" onclick="downloadModalImage()" style="background: var(--accent); color: #fff;">
+            ⬇️ ดาวน์โหลด PNG
+          </button>
+          <button class="btn-action" onclick="copyModalPrompt()">
+            📋 คัดลอกพอมต์
+          </button>
+          <button class="btn-action" onclick="copyModalPath()">
+            📂 คัดลอก Path ของไฟล์
+          </button>
+          <button class="btn-action" onclick="reuseModalSettings()">
+            🔄 นำค่าไปใส่ฟอร์ม
+          </button>
+          <button class="btn-action" onclick="deleteModalImage()" style="color: var(--rose);">
+            🗑️ ลบรูปภาพนี้
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toastBox">
+    <span id="toastIcon">📋</span>
+    <span id="toastMsg">คัดลอกเรียบร้อยแล้ว</span>
+  </div>
+
+  <script>
+    // Global State
+    let galleryImages = [];
+    let activeImageData = null;
+    let candidateImages = [];
+    let modalImageData = null;
+    let isGenerating = false;
+    let timerInterval = null;
+    let generationStartTime = 0;
+
+    // DOM Elements
+    const promptInput = document.getElementById("promptInput");
+    const charCounter = document.getElementById("charCounter");
+    const widthInput = document.getElementById("widthInput");
+    const heightInput = document.getElementById("heightInput");
+    const seedInput = document.getElementById("seedInput");
+    const ratioInput = document.getElementById("ratioInput");
+    const stepsInput = document.getElementById("stepsInput");
+    const btnGenerate = document.getElementById("btnGenerate");
+    const progressBox = document.getElementById("progressBox");
+    const progressBar = document.getElementById("progressBar");
+    const progressMessage = document.getElementById("progressMessage");
+    const progressTimer = document.getElementById("progressTimer");
+    const alertBox = document.getElementById("alertBox");
+
+    const previewContainer = document.getElementById("previewContainer");
+    const previewPlaceholder = document.getElementById("previewPlaceholder");
+    const activeImage = document.getElementById("activeImage");
+    const previewMetaBox = document.getElementById("previewMetaBox");
+    const activePrompt = document.getElementById("activePrompt");
+    const activeDimTag = document.getElementById("activeDimTag");
+    const activeSeedTag = document.getElementById("activeSeedTag");
+    const activeTimeTag = document.getElementById("activeTimeTag");
+    const activeSizeTag = document.getElementById("activeSizeTag");
+    const activeImgBadge = document.getElementById("activeImgBadge");
+
+    const galleryGrid = document.getElementById("galleryGrid");
+    const gallerySearch = document.getElementById("gallerySearch");
+    const gallerySort = document.getElementById("gallerySort");
+    const galleryCountText = document.getElementById("galleryCountText");
+    const gallerySummaryBadge = document.getElementById("gallerySummaryBadge");
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+
+    const imageModal = document.getElementById("imageModal");
+    const modalImg = document.getElementById("modalImg");
+    const modalPrompt = document.getElementById("modalPrompt");
+    const modalDim = document.getElementById("modalDim");
+    const modalSeed = document.getElementById("modalSeed");
+    const modalTime = document.getElementById("modalTime");
+    const modalSize = document.getElementById("modalSize");
+    const modalDate = document.getElementById("modalDate");
+    const modalFilename = document.getElementById("modalFilename");
+
+    // Initialize
+    window.addEventListener("DOMContentLoaded", async () => {
+      promptInput.addEventListener("input", updateCharCounter);
+      updateCharCounter();
+      await checkStatus();
+      await loadGallery();
+
+      // Keyboard listener for modal
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeModal();
+      });
+    });
+
+    function updateCharCounter() {
+      const len = promptInput.value.length;
+      charCounter.textContent = `${len} / 4000 ตัวอักษร`;
+      if (len > 4000) {
+        charCounter.style.color = "var(--rose)";
+      } else if (len > 3000) {
+        charCounter.style.color = "var(--amber)";
+      } else {
+        charCounter.style.color = "var(--text-subtle)";
+      }
+    }
+
+    function applyPresetPrompt(text) {
+      promptInput.value = text;
+      updateCharCounter();
+      promptInput.focus();
+    }
+
+    function clearPrompt() {
+      promptInput.value = "";
+      updateCharCounter();
+      promptInput.focus();
+    }
+
+    function setRatio(ratio, w, h, btn) {
+      ratioInput.value = ratio;
+      widthInput.value = w;
+      heightInput.value = h;
+      document.querySelectorAll(".btn-preset").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      document.getElementById("currentDimText").textContent = `${w} × ${h} px (${ratio})`;
+    }
+
+    const RATIO_DIMS = { "1:1": [1024, 1024], "4:3": [1152, 864], "16:9": [1280, 720], "9:16": [720, 1280] };
+
+    function ratioForDims(w, h) {
+      for (const [ratio, dims] of Object.entries(RATIO_DIMS)) {
+        if (dims[0] === w && dims[1] === h) return ratio;
+      }
+      return "1:1";
+    }
+
+    function randomizeSeed() {
+      seedInput.value = Math.floor(Math.random() * 2147483647);
+    }
+
+    function clearSeed() {
+      seedInput.value = "";
+    }
+
+    function showAlert(msg, isError = true) {
+      alertBox.style.display = "block";
+      alertBox.className = isError ? "alert error" : "alert success";
+      alertBox.textContent = msg;
+    }
+
+    function hideAlert() {
+      alertBox.style.display = "none";
+    }
+
+    function showToast(msg, icon = "📋") {
+      const toast = document.getElementById("toastBox");
+      document.getElementById("toastIcon").textContent = icon;
+      document.getElementById("toastMsg").textContent = msg;
+      toast.classList.add("show");
+      setTimeout(() => {
+        toast.classList.remove("show");
+      }, 2400);
+    }
+
+    async function checkStatus() {
+      try {
+        const res = await fetch("/api/status");
+        if (!res.ok) throw new Error("Status endpoint returned " + res.status);
+        const data = await res.json();
+        if (data.ready) {
+          statusDot.className = "badge-dot ready";
+          statusText.textContent = "Engine Ready";
+        } else {
+          statusDot.className = "badge-dot error";
+          statusText.textContent = data.reason || "Model Snapshot Missing";
+        }
+      } catch (err) {
+        statusDot.className = "badge-dot error";
+        statusText.textContent = "Offline";
+      }
+    }
+
+    async function loadGallery() {
+      try {
+        const res = await fetch("/api/images");
+        if (!res.ok) throw new Error("Gallery endpoint returned " + res.status);
+        const data = await res.json();
+        galleryImages = data.images || [];
+
+        galleryCountText.textContent = `${galleryImages.length} Images`;
+        gallerySummaryBadge.textContent = `${galleryImages.length} รายการ`;
+
+        renderGallery();
+
+        // If no active image is selected yet, select the first image in gallery
+        if (!activeImageData && galleryImages.length > 0) {
+          setActiveImage(galleryImages[0]);
+        }
+      } catch (err) {
+        console.error("Failed to load gallery:", err);
+      }
+    }
+
+    function renderGallery() {
+      const query = gallerySearch.value.trim().toLowerCase();
+      let filtered = galleryImages.filter(img => {
+        if (!query) return true;
+        const promptMatch = (img.prompt || "").toLowerCase().includes(query);
+        const fileMatch = (img.filename || "").toLowerCase().includes(query);
+        return promptMatch || fileMatch;
+      });
+
+      const sortMode = gallerySort.value;
+      if (sortMode === "newest") {
+        filtered.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+      } else if (sortMode === "oldest") {
+        filtered.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+      } else if (sortMode === "size") {
+        filtered.sort((a, b) => (b.size_bytes || 0) - (a.size_bytes || 0));
+      }
+
+      if (filtered.length === 0) {
+        galleryGrid.innerHTML = `
+          <div class="empty-gallery">
+            <div style="font-size: 36px; margin-bottom: 12px;">📁</div>
+            <p>ไม่พบรูปภาพในคลัง</p>
+            <p style="font-size: 0.8rem; margin-top: 4px;">ลองกดเจนภาพใหม่ หรือล้างคำค้นหา</p>
+          </div>
+        `;
+        return;
+      }
+
+      galleryGrid.innerHTML = filtered.map(item => {
+        const activeClass = activeImageData && activeImageData.filename === item.filename ? "active" : "";
+        const sizeKb = Math.round((item.size_bytes || 0) / 1024);
+        const dateStr = item.created_at ? new Date(item.created_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const escapePrompt = (item.prompt || "").replace(/"/g, '&quot;');
+
+        return `
+          <div class="gallery-card ${activeClass}" onclick="selectGalleryCard('${item.filename}')">
+            <div class="thumb-wrapper">
+              <img class="thumb-img" src="/api/images/${item.filename}" loading="lazy" alt="Thumbnail" />
+              <div class="thumb-overlay">
+                <button class="thumb-btn" onclick="event.stopPropagation(); openModalByFilename('${item.filename}')">🔍 ขยาย</button>
+                <button class="thumb-btn" onclick="event.stopPropagation(); downloadByFilename('${item.filename}')">⬇️ ดาวน์โหลด</button>
+              </div>
+            </div>
+            <div class="gallery-card-body">
+              <div class="gallery-card-prompt" title="${escapePrompt}">
+                ${item.prompt || 'ไม่มีคำอธิบายภาพ'}
+              </div>
+              <div class="gallery-card-meta">
+                <span>${item.width}×${item.height}</span>
+                <span>${sizeKb} KB</span>
+                <span>${dateStr}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function filterGallery() {
+      renderGallery();
+    }
+
+    function sortGallery() {
+      renderGallery();
+    }
+
+    function selectGalleryCard(filename) {
+      const found = galleryImages.find(x => x.filename === filename);
+      if (found) {
+        setActiveImage(found);
+        renderGallery();
+      }
+    }
+
+    function setActiveImage(data) {
+      activeImageData = data;
+      previewPlaceholder.style.display = "none";
+      activeImage.style.display = "block";
+      activeImage.src = `/api/images/${data.filename}?t=${data.created_at || Date.now()}`;
+      previewMetaBox.style.display = "block";
+      activeImgBadge.style.display = "inline-flex";
+
+      activePrompt.textContent = data.prompt || "Unrecorded prompt";
+      activePrompt.title = data.prompt || "";
+      activeDimTag.textContent = `${data.width} × ${data.height}`;
+      activeSeedTag.textContent = data.seed !== null && data.seed !== undefined ? `Seed: ${data.seed}` : `Seed: สุ่ม`;
+      activeTimeTag.textContent = data.wall_time_seconds ? `⏱️ ${data.wall_time_seconds.toFixed(2)}s` : `⏱️ -`;
+      activeSizeTag.textContent = data.size_bytes ? `💾 ${Math.round(data.size_bytes / 1024)} KB` : `💾 -`;
+    }
+
+    function renderCandidates(images, wallSeconds) {
+      candidateImages = images;
+      const strip = document.getElementById("candidateStrip");
+      const row = document.getElementById("candidateRow");
+      if (images.length < 2) {
+        strip.style.display = "none";
+        row.innerHTML = "";
+        return;
+      }
+      document.getElementById("candidateHead").textContent =
+        `เลือกภาพที่ชอบ (${images.length} ตัวเลือก, ใช้เวลาทั้งชุด ${wallSeconds ? wallSeconds.toFixed(1) : "-"} วินาที) — ทุกภาพถูกเก็บไว้ในแกลเลอรีด้วย`;
+      row.innerHTML = "";
+      images.forEach((img, i) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "candidate-btn" + (activeImageData && activeImageData.filename === img.filename ? " selected" : "");
+        btn.dataset.filename = img.filename;
+        btn.title = `ตัวเลือก ${i + 1} · seed ${img.seed}`;
+        const pic = document.createElement("img");
+        pic.src = `/api/images/${img.filename}?t=${img.created_at || Date.now()}`;
+        pic.alt = `ตัวเลือก ${i + 1}`;
+        const num = document.createElement("span");
+        num.className = "candidate-num";
+        num.textContent = i + 1;
+        const seed = document.createElement("span");
+        seed.className = "candidate-seed";
+        seed.textContent = `seed ${img.seed}`;
+        btn.append(pic, num, seed);
+        btn.onclick = () => {
+          setActiveImage(img);
+          row.querySelectorAll(".candidate-btn").forEach(b => b.classList.toggle("selected", b === btn));
+        };
+        row.appendChild(btn);
+      });
+      strip.style.display = "block";
+    }
+
+    // Generation Process
+    async function startGeneration() {
+      if (isGenerating) return;
+
+      const prompt = promptInput.value.trim();
+      if (!prompt) {
+        showAlert("กรุณาใส่พอมต์ข้อความก่อนกดเจนภาพ");
+        return;
+      }
+
+      hideAlert();
+      isGenerating = true;
+      btnGenerate.disabled = true;
+      btnGenerate.innerHTML = `<span>⏳ กำลังเจนรูปภาพ...</span>`;
+      progressBox.style.display = "block";
+      progressBar.style.width = "10%";
+      progressMessage.textContent = "กำลังเชื่อมต่อ Local Engine...";
+
+      generationStartTime = performance.now();
+      timerInterval = setInterval(() => {
+        const elapsed = ((performance.now() - generationStartTime) / 1000).toFixed(1);
+        progressTimer.textContent = `${elapsed}s`;
+      }, 100);
+
+      const aspect_ratio = ratioInput.value || "1:1";
+      const steps = parseInt(stepsInput.value, 10) || 25;
+      const seedVal = seedInput.value.trim();
+      const seed = seedVal !== "" ? parseInt(seedVal, 10) : null;
+
+      try {
+        // Use SSE Stream endpoint for real-time progress
+        const response = await fetch("/api/generate/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, aspect_ratio, steps, seed })
+        });
+
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          throw new Error(errData.error || errData.message || `Server error: ${response.status}`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n\n");
+          buffer = lines.pop(); // Keep last partial
+
+          for (const line of lines) {
+            if (line.startsWith("data: ")) {
+              try {
+                const event = JSON.parse(line.slice(6));
+                handleStreamEvent(event);
+              } catch (e) {
+                console.error("Parse event error:", e);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Generation error:", err);
+        showAlert(`สร้างภาพไม่สำเร็จ: ${err.message}`, true);
+      } finally {
+        clearInterval(timerInterval);
+        isGenerating = false;
+        btnGenerate.disabled = false;
+        btnGenerate.innerHTML = `<span>✨ เจนรูปภาพ (Generate Image)</span>`;
+        setTimeout(() => {
+          if (!isGenerating) progressBox.style.display = "none";
+        }, 1500);
+      }
+    }
+
+    function handleStreamEvent(event) {
+      if (event.type === "progress") {
+        progressBar.style.width = `${event.percent}%`;
+        progressMessage.textContent = event.message;
+      } else if (event.type === "completed") {
+        progressBar.style.width = `100%`;
+        progressMessage.textContent = "สร้างภาพสำเร็จเรียบร้อย!";
+
+        const batch = (event.images && event.images.length) ? event.images : [event.image];
+        const imgData = batch[0];
+        setActiveImage(imgData);
+        renderCandidates(batch, imgData.wall_time_seconds);
+        showToast(batch.length > 1 ? `สร้าง ${batch.length} ภาพแล้ว เลือกภาพที่ชอบได้เลย` : "สร้างภาพสำเร็จแล้ว!", "✨");
+        showAlert(`เจนรูปภาพสำเร็จ ${batch.length} ภาพ! ใช้เวลาทั้งชุด ${imgData.wall_time_seconds ? imgData.wall_time_seconds.toFixed(2) : '-'} วินาที`, false);
+
+        // Add to top of gallery (first image on top) and re-render
+        const names = new Set(batch.map(x => x.filename));
+        galleryImages = galleryImages.filter(x => !names.has(x.filename));
+        galleryImages.unshift(...batch);
+        galleryCountText.textContent = `${galleryImages.length} Images`;
+        gallerySummaryBadge.textContent = `${galleryImages.length} รายการ`;
+        renderGallery();
+      } else if (event.type === "error") {
+        const errMsg = event.error?.error || "เกิดข้อผิดพลาดในการประมวลผล";
+        showAlert(`ข้อผิดพลาด: ${errMsg}`, true);
+      }
+    }
+
+    // Active Image Actions
+    function openActiveInModal() {
+      if (!activeImageData) return;
+      openModal(activeImageData);
+    }
+
+    function downloadActiveImage() {
+      if (!activeImageData) return;
+      downloadByFilename(activeImageData.filename);
+    }
+
+    function copyActivePrompt() {
+      if (!activeImageData || !activeImageData.prompt) return;
+      navigator.clipboard.writeText(activeImageData.prompt);
+      showToast("คัดลอกพอมต์แล้ว");
+    }
+
+    function copyActivePath() {
+      if (!activeImageData) return;
+      // Get absolute path
+      fetch("/api/status").then(r => r.json()).then(st => {
+        const fullPath = `${st.output_dir}/${activeImageData.filename}`;
+        navigator.clipboard.writeText(fullPath);
+        showToast("คัดลอกไฟล์ Path แล้ว");
+      }).catch(() => {
+        navigator.clipboard.writeText(activeImageData.filename);
+        showToast("คัดลอกชื่อไฟล์แล้ว");
+      });
+    }
+
+    function reuseActiveSettings() {
+      if (!activeImageData) return;
+      promptInput.value = activeImageData.prompt || "";
+      updateCharCounter();
+      const reuseRatio = ratioForDims(activeImageData.width, activeImageData.height);
+      const reuseDims = RATIO_DIMS[reuseRatio];
+      const reuseBtn = Array.from(document.querySelectorAll(".btn-preset")).find(b => b.getAttribute("onclick").includes(`'${reuseRatio}'`));
+      setRatio(reuseRatio, reuseDims[0], reuseDims[1], reuseBtn);
+      stepsInput.value = activeImageData.steps || 25;
+      if (activeImageData.seed !== null && activeImageData.seed !== undefined) {
+        seedInput.value = activeImageData.seed;
+      } else {
+        seedInput.value = "";
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast("โหลดค่าพารามิเตอร์แล้ว", "🔄");
+    }
+
+    // Modal / Lightbox Functions
+    function openModalByFilename(filename) {
+      const found = galleryImages.find(x => x.filename === filename);
+      if (found) openModal(found);
+    }
+
+    function openModal(data) {
+      modalImageData = data;
+      modalImg.src = `/api/images/${data.filename}`;
+      modalPrompt.textContent = data.prompt || "ไม่มีคำอธิบายภาพ";
+      modalDim.textContent = `${data.width} × ${data.height} px`;
+      modalSeed.textContent = data.seed !== null && data.seed !== undefined ? data.seed : "สุ่ม";
+      modalTime.textContent = data.wall_time_seconds ? `${data.wall_time_seconds.toFixed(2)} วินาที` : "-";
+      modalSize.textContent = data.size_bytes ? `${Math.round(data.size_bytes / 1024)} KB` : "-";
+      modalDate.textContent = data.created_at ? new Date(data.created_at * 1000).toLocaleString() : "-";
+      modalFilename.textContent = data.filename;
+
+      imageModal.classList.add("show");
+    }
+
+    function closeModal() {
+      imageModal.classList.remove("show");
+      modalImageData = null;
+    }
+
+    function onModalBackdropClick(e) {
+      if (e.target === imageModal) closeModal();
+    }
+
+    function downloadByFilename(filename) {
+      const link = document.createElement("a");
+      link.href = `/api/images/${filename}`;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast("เริ่มดาวน์โหลดรูปภาพ", "⬇️");
+    }
+
+    function downloadModalImage() {
+      if (!modalImageData) return;
+      downloadByFilename(modalImageData.filename);
+    }
+
+    function copyModalPrompt() {
+      if (!modalImageData) return;
+      navigator.clipboard.writeText(modalImageData.prompt || "");
+      showToast("คัดลอกพอมต์แล้ว");
+    }
+
+    function copyModalPath() {
+      if (!modalImageData) return;
+      fetch("/api/status").then(r => r.json()).then(st => {
+        const fullPath = `${st.output_dir}/${modalImageData.filename}`;
+        navigator.clipboard.writeText(fullPath);
+        showToast("คัดลอกไฟล์ Path แล้ว");
+      });
+    }
+
+    function reuseModalSettings() {
+      if (!modalImageData) return;
+      setActiveImage(modalImageData);
+      reuseActiveSettings();
+      closeModal();
+    }
+
+    async function deleteModalImage() {
+      if (!modalImageData) return;
+      if (!confirm(`ต้องการลบภาพ ${modalImageData.filename} หรือไม่?`)) return;
+
+      const fname = modalImageData.filename;
+      try {
+        const res = await fetch(`/api/images/${fname}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("Delete failed");
+
+        showToast("ลบรูปภาพสำเร็จแล้ว", "🗑️");
+        closeModal();
+
+        galleryImages = galleryImages.filter(x => x.filename !== fname);
+        if (activeImageData && activeImageData.filename === fname) {
+          activeImageData = null;
+          if (galleryImages.length > 0) setActiveImage(galleryImages[0]);
+          else {
+            previewPlaceholder.style.display = "block";
+            activeImage.style.display = "none";
+            previewMetaBox.style.display = "none";
+            activeImgBadge.style.display = "none";
+          }
+        }
+        galleryCountText.textContent = `${galleryImages.length} Images`;
+        gallerySummaryBadge.textContent = `${galleryImages.length} รายการ`;
+        renderGallery();
+      } catch (err) {
+        alert("ลบรูปภาพไม่สำเร็จ: " + err.message);
+      }
+    }
+  </script>
+</body>
+</html>

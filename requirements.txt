@@ -1,0 +1,8 @@
+mcp==1.26.0
+# Qwen Image 2.1 through mflux's native Python API. Install this file with
+# `pip install --no-deps -r requirements.txt` AFTER the packages listed in README.md
+# (mlx, torch, transformers, pillow, ...): mflux asks for torch>=2.13 and pillow>=13 but
+# was measured with torch 2.12 / pillow 12.2, and --no-deps keeps those versions.
+mflux==0.24.0
+platformdirs==4.14.5
+piexif==1.1.3
