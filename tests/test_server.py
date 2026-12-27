@@ -246,7 +246,7 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
         generate.assert_not_called()
         edit.assert_not_called()
 
-    def test_implementation_has_exactly_the_three_public_tools(self) -> None:
+    def test_implementation_has_exactly_the_four_public_tools(self) -> None:
         tree = ast.parse((PROJECT_DIR / "server.py").read_text(encoding="utf-8"))
         tool_names = []
         for node in tree.body:
@@ -262,7 +262,7 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
                     ):
                         if decorator.func.attr == "tool":
                             tool_names.append(node.name)
-        self.assertEqual(tool_names, ["generate_image", "edit_image", "add_text"])
+        self.assertEqual(tool_names, ["generate_image", "edit_image", "add_text", "design_image"])
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from unittest import mock
 
 from PIL import Image
 
+import drawing_page
 import image_runtime
 import text_overlay
 
@@ -34,9 +35,9 @@ class Templates(unittest.TestCase):
                 self.assertIn(name, text_overlay.template_guide())
                 _, error = text_overlay.validate_text(name, {"title": "x"}, None, None, None)
                 self.assertIsNone(error)
-        for files in text_overlay.FONTS.values():
+        for files in drawing_page.FONTS.values():
             for _, font in files:
-                self.assertTrue((text_overlay.TEMPLATE_DIR / "fonts" / f"{font}.ttf").is_file())
+                self.assertTrue((drawing_page.FONT_DIR / f"{font}.ttf").is_file())
 
     def test_wrong_requests_say_what_is_right(self) -> None:
         cases = [

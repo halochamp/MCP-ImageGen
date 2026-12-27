@@ -76,6 +76,8 @@ def _save_raw_gallery_meta(meta: Dict[str, Dict[str, Any]]) -> None:
 def text_entry(record: Dict[str, Any]) -> Dict[str, Any]:
     """What the page needs of a picture with words on it: the words, and the picture below them when it can be opened here."""
 
+    if isinstance(record.get("design"), str):
+        return {"prompt": f"งานออกแบบ: {record.get('title', '')}", "designed": True}
     text = record.get("text")
     if not isinstance(text, dict):
         return {}

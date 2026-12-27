@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Sequence, cast
 
 import image_runtime
+import free_design
 import text_overlay
 
 
@@ -209,6 +210,16 @@ def _build_parser() -> argparse.ArgumentParser:
     tx.add_argument("--json", action="store_true", help="Print the full result as JSON to stdout.")
     tx.add_argument("-q", "--quiet", action="store_true", help="Suppress progress output on stderr.")
 
+    # ---- design ----
+    de = sub.add_parser("design", help="Draw your own HTML and CSS as a PNG (about a second).", description=free_design.GUIDE)
+    de.add_argument("html", help="An .html file, or the HTML itself.")
+    de.add_argument("-W", "--width", type=int, default=1080)
+    de.add_argument("-H", "--height", type=int, default=1080)
+    de.add_argument("-i", "--image", action="append", dest="images", default=None, help="A picture for the page: image1, image2, ... (up to 4).")
+    de.add_argument("-o", "--output", default=None, help="Optional destination file or directory to copy the PNG into.")
+    de.add_argument("--json", action="store_true", help="Print the full result as JSON to stdout.")
+    de.add_argument("-q", "--quiet", action="store_true", help="Suppress progress output on stderr.")
+
     # ---- status ----
     st = sub.add_parser("status", help="Check local pinned model readiness and runtime settings.")
     st.add_argument("--json", action="store_true", help="Print status as JSON to stdout.")
@@ -380,6 +391,12 @@ async def _run_async(args: argparse.Namespace) -> int:
         result = await text_overlay.add_text(
             cast(str, _resolve_input_path(args.image_path)), args.template, args.title, args.subtitle, args.label, args.detail,
             args.points, args.position, args.color, progress=progress,
+        )
+    elif args.command == "design":
+        is_file = args.html.lower().endswith((".html", ".htm"))
+        result = await free_design.design_image(
+            cast(str, _resolve_input_path(args.html)) if is_file else args.html, args.width, args.height,
+            [cast(str, _resolve_input_path(path)) for path in args.images or []], progress=progress,
         )
     else:  # pragma: no cover
         return 2

@@ -1196,6 +1196,8 @@ def _continue_request(
     record = read_record(picture.strip())
     if prompt is None or (isinstance(prompt, str) and not prompt.strip()):
         prompt = record.get("prompt")
+        if not prompt and record.get("design"):
+            return None, _error("validation_error", "this picture was drawn by design_image and is sharp already.")
         if not prompt and record.get("text"):
             return None, _error(
                 "validation_error",

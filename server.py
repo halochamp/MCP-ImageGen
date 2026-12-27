@@ -9,6 +9,7 @@ from typing import Literal
 from mcp.server.fastmcp import Context, FastMCP
 
 import image_runtime
+import free_design
 import text_overlay
 
 
@@ -129,7 +130,7 @@ mcp = FastMCP(
     instructions=(
         "Local-only text-to-image generation and editing with Qwen Image 2.1 "
         "(4-bit, low-RAM, about 7 GB). Use generate_image for a new picture, "
-        "edit_image to change an existing one and add_text to write words over one; the server owns model and output "
+        "edit_image to change an existing one, add_text to write words over one and design_image to draw your own layout; the server owns model and output "
         "paths. After a successful call, call the send_file tool with the returned "
         "output_path so the user receives the image in the chat. "
         + PROMPT_GUIDE
@@ -141,6 +142,8 @@ mcp = FastMCP(
         + REFERENCE_GUIDE
         + " "
         + TEXT_GUIDE
+        + " "
+        + free_design.GUIDE
     ),
 )
 
@@ -320,6 +323,36 @@ async def add_text(
     return await text_overlay.add_text(
         image_path, template, title, subtitle, label, detail, points, position, color, progress=report,
     )
+
+
+@mcp.tool(
+    description=(
+        "Draw a picture that you design freely in HTML and CSS and return a new PNG (about a second, no model). The result carries "
+        "output_path and a next_action to follow. " + free_design.GUIDE
+    )
+)
+async def design_image(
+    html: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    images: list[str] | None = None,
+    change_of: str | None = None,
+    changes: dict[str, str] | None = None,
+    ctx: Context = None,  # type: ignore[assignment]
+) -> dict[str, object]:
+    """Draw `html` on a canvas of width x height, or repeat the earlier design `change_of` with `changes`.
+
+    The pictures in `images` are read-only; the page has no network and runs no scripts.
+    """
+
+    async def report(progress: float, message: str) -> None:
+        if ctx is not None:
+            try:
+                await ctx.report_progress(progress, 100, message)
+            except Exception:
+                pass
+
+    return await free_design.design_image(html, width, height, images, change_of, changes, progress=report)
 
 
 if __name__ == "__main__":

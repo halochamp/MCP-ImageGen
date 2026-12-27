@@ -15,7 +15,7 @@ Read order:
 
 MCP-ImageGen is a local MCP stdio server for Apple Silicon that runs Qwen Image 2.1 (4-bit, mflux) in a low-RAM recipe.
 
-- Three tools: `generate_image` (new pictures, one to five per call), `edit_image` (change an existing picture by an English instruction) and `add_text` (words over any picture from a ready template; look at the picture before you choose).
+- Four tools: `generate_image` (new pictures, one to five per call), `edit_image` (change an existing picture by an English instruction), `add_text` (words over any picture from a ready template) and `design_image` (a whole layout in your own HTML and CSS; the server repairs small mistakes). Look at a picture before you write on it or lay it out.
 - Quality is `quick` unless you say otherwise (about half a minute); `standard` 2 to 4 minutes, `high` 5 to 7. Every call reports progress.
 - `continue_from` finishes a quick picture the user likes in high quality; `reference_image` makes a new picture of the same person.
 - Results carry `output_path` (an absolute PNG under `work/generated/`) and a `next_action` asking the caller to deliver the file.
@@ -27,6 +27,8 @@ MCP-ImageGen is a local MCP stdio server for Apple Silicon that runs Qwen Image 
 generate_image(prompt="<English, 1-3 sentences>", aspect_ratio="1:1|4:3|16:9|9:16")
 generate_image(continue_from=["<path of a picture the user liked>"])
 add_text(image_path="<absolute path>", template="cover", title="<short words>")
+design_image(html="<style>…</style><div class='page'>…</div>", width=1080, height=1350, images=["<absolute path>"])
+design_image(change_of="<output_path of a design>", changes={"#d4a574": "#2e8b57"})
 edit_image(prompt="<only the change>. Keep everything else unchanged.", image_path="<absolute path>")
 ```
 

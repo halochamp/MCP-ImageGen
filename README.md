@@ -7,9 +7,10 @@ remote image API: the only model is Qwen Image 2.1 (4-bit, run with
 process tree stays between **5.5 and 8 GiB** in every mode, so it can run next to
 a large local LLM.
 
-- Three MCP tools: `generate_image` (text to picture), `edit_image` (change an
-  existing picture by instruction) and [`add_text`](#add_text) (words over any picture from
-  nine ready templates, Thai and English, in about a second).
+- Four MCP tools: `generate_image` (text to picture), `edit_image` (change an
+  existing picture by instruction), [`add_text`](#add_text) (words over any picture from
+  nine ready templates) and [`design_image`](#design_image) (a layout the agent designs in
+  HTML and CSS, with small mistakes repaired). Words in Thai and English, about a second.
 - Three qualities: `quick` (the default, about half a minute), `standard` and `high`
   (a larger, finer picture). A quick picture you like can be
   [continued in high quality](#continue-a-quick-picture-in-high-quality).
@@ -83,7 +84,7 @@ If you are an agent working inside this repository, start with [AGENTS.md](AGENT
    or changed. The Qwen Image weights and the add-on have their own license: read the
    model cards before using the pictures.
 
-5. For `add_text`: Playwright with its own Chromium, and Apple Vision, which finds the people in
+5. For `add_text` and `design_image`: Playwright with its own Chromium; for `add_text` also Apple Vision, which finds the people in
    the picture so that the words do not hide them:
 
    ```bash
@@ -116,10 +117,11 @@ with `./run_ui.sh` (port 7860) or by double-clicking `ImageGen_UI.command`.
 
 ## MCP surface
 
-### `generate_image`
-
-Renders one image per call by default, or a queue of up to five (`count` variations
-of one prompt, or `prompts`: one picture per prompt):
+The server exposes four tools: `generate_image`, [`edit_image`](#edit_image),
+[`add_text`](#add_text) (words over any picture, from a ready template) and [`design_image`](#design_image) (a whole
+layout that the agent designs itself in HTML and CSS). `generate_image` renders ONE image per call by
+default, or a queue of up to five (`count` variations of one prompt, or `prompts`:
+one picture per prompt):
 
 ```json
 {
@@ -293,7 +295,7 @@ picture always come from here (the MCP tools send a prompt with Thai letters bac
 - **Left open.** When the user names no words, template or colour, the agent chooses them from the request and the picture.
 - **Size.** The picture's own; one with a short side under 1080 px is enlarged to that, so that the letters are sharp.
 - **Your own template:** put `name.html` into [`text_templates/`](text_templates/) (an `about` block, then the layout; copy one that is
-  there). Fonts: Kanit, Sarabun, Trirong and Itim, under the SIL Open Font License (texts beside the font files).
+  there). Fonts: the ten families of [`design_image`](#design_image), under the SIL Open Font License (texts beside the font files).
 
 ```bash
 ./imagegen text picture.png cover "แสงสุดท้ายที่ปลายแหลม" --subtitle "เรื่องเล่าจากคนเฝ้าประภาคาร" -o cover.png
@@ -305,6 +307,44 @@ opens a panel where the user chooses template, words, place and colour; a previe
 "บันทึก" stores a picture. The lengths are advice there, not a limit. The words are kept beside the picture (`work/records/`), so
 "แก้ข้อความ" opens them again over the picture below, also for pictures an agent made. Endpoints: `GET /api/text/templates`,
 `POST /api/text` (`preview: true` stores nothing).
+
+### `design_image`
+
+Free form: the agent writes the HTML and CSS of the whole picture and Chromium draws it in about a second. For what no template
+covers: an infographic, a comparison, a table, a menu, an invitation, a card with several pictures, a chart in SVG.
+
+```json
+{
+  "html": "<style>:root{--main:#d4a574}.page{height:100%;padding:80px;background:#1b1208;color:#fff}h1{font:700 110px 'IBM Plex Sans Thai';color:var(--main)}</style><div class='page'><h1>กาแฟสองสไตล์</h1><img src='image1'></div>",
+  "width": 1080,
+  "height": 1350,
+  "images": ["/absolute/path/to/picture.png"]
+}
+```
+
+- **Pictures:** up to four absolute paths in `images`, used in the html as `image1` … `image4`. No network, no scripts.
+- **Canvas:** `width` x `height`, 200 to 3000 px. Without them the size that the outermost element gives itself, else 1080 x 1080.
+- **Fonts** (all Thai and Latin, SIL Open Font License): Kanit, Prompt, Sarabun, IBM Plex Sans Thai, Mitr, Chakra Petch, Trirong, Chonburi,
+  Charm and Itim. The tool text tells the agent which ones suit which mood and how to pair them. Another font is replaced by the nearest of these.
+- **Changes:** `change_of` (the `output_path` of a design) with `changes` = find and replace pairs of its html, for example
+  `{"#d4a574": "#2e8b57", "Old title": "New title"}`; the whole html is not sent again.
+
+A language model writes a long html without seeing it, so the server puts small faults right and names them in `put_right`:
+
+| fault | what the server does |
+|---|---|
+| missing `;`, `}`, closing quote or `</style>`, a number without `px`, a class name one letter off, code fences, double escapes | repaired when there is one sensible correction (`html_repair.py`) |
+| a font that is not here, a link to a web font | the bundled family of that name or the nearest one |
+| letters under 2.2 % of the short side, pale letters, spaced Thai letters, a Thai word cut before its vowel | larger, stronger, closed up, kept together |
+| a layout up to 15 % too large (30 % on a second try) | everything smaller, in proportion |
+| a full page with a large empty part | everything up to 50 % larger |
+| text still cut off or on top of other text | refused with its place and a `draft-…` name, so that the correction sends only the pieces that change |
+
+An element that is meant to be cut or overlaid carries `data-ok`.
+
+```bash
+./imagegen design page.html -W 1080 -H 1350 -i picture.png -o page.png
+```
 
 ### Reference mode: `generate_image` with `reference_image`
 
@@ -379,6 +419,9 @@ You can invoke the same runtime directly from the terminal via `./imagegen` (wra
 # Reference mode (ONE reference image)
 ./imagegen generate "The same woman standing on a beach at sunset." -r ./portrait.png -a 9:16
 
+# Draw your own layout from an HTML file
+./imagegen design ./page.html -W 1080 -H 1350 -i ./photo.png -o ./page.png
+
 # Write words over a picture (templates and fields: ./imagegen text --help)
 ./imagegen text ./photo.png cover "The last light" --subtitle "A story from the cape" -o ./cover.png
 
@@ -413,7 +456,7 @@ The normal suite uses mocked workers and skips the live model test:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m py_compile server.py image_runtime.py text_overlay.py worker.py step_preview.py
+.venv/bin/python -m py_compile server.py image_runtime.py text_overlay.py free_design.py html_repair.py drawing_page.py worker.py step_preview.py
 ```
 
 Opt into the real MCP stdio smoke (one real image, also checks that

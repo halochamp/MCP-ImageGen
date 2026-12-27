@@ -16,7 +16,7 @@ import image_runtime  # noqa: E402
 
 
 class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_server_lists_exactly_the_three_tools_with_safe_schemas(self) -> None:
+    async def test_server_lists_exactly_the_four_tools_with_safe_schemas(self) -> None:
         env = dict(os.environ)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         parameters = StdioServerParameters(
@@ -31,7 +31,7 @@ class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(initialized.serverInfo.name, "MCP-imageGen")
                 result = await session.list_tools()
                 self.assertEqual(
-                    {tool.name for tool in result.tools}, {"generate_image", "edit_image", "add_text"}
+                    {tool.name for tool in result.tools}, {"generate_image", "edit_image", "add_text", "design_image"}
                 )
                 tools = {tool.name: tool for tool in result.tools}
                 edit_properties = tools["edit_image"].inputSchema["properties"]
@@ -42,6 +42,9 @@ class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 text = tools["add_text"].inputSchema
                 self.assertEqual(text["required"], ["image_path", "template", "title"])
                 self.assertIn("poster", text["properties"]["template"]["enum"])
+                self.assertEqual(
+                    set(tools["design_image"].inputSchema["properties"]), {"html", "width", "height", "images", "change_of", "changes"}
+                )
                 properties = tools["generate_image"].inputSchema["properties"]
                 self.assertEqual(
                     set(properties), {"prompt", "aspect_ratio", "steps", "seed", "count", "prompts", "reference_image", "continue_from", "quality"}

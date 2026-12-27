@@ -1745,7 +1745,7 @@
       previewMetaBox.style.display = "block";
       activeImgBadge.style.display = "inline-flex";
       document.getElementById("activeContinue").style.display = canContinue(data) ? "" : "none";
-      document.getElementById("activeReuse").style.display = data.text ? "none" : "";
+      document.getElementById("activeReuse").style.display = data.text || data.designed ? "none" : "";
       document.getElementById("activeTextLabel").textContent = data.text_on ? "แก้ข้อความ" : "เขียนข้อความบนภาพ";
 
       activePrompt.textContent = data.prompt || "Unrecorded prompt";
@@ -1835,7 +1835,7 @@
     }
 
     // The same picture again, larger and finer: prompt, seed and shape are the picture's own.
-    const canContinue = data => !!data && !data.text && data.quality !== "high";
+    const canContinue = data => !!data && !data.text && !data.designed && data.quality !== "high";
 
     async function continueInHighQuality(...pictures) {
       if (isGenerating || !pictures.every(canContinue)) return;
@@ -2252,7 +2252,7 @@
       modalDate.textContent = data.created_at ? new Date(data.created_at * 1000).toLocaleString() : "-";
       modalFilename.textContent = data.filename;
       document.getElementById("modalContinue").style.display = canContinue(data) ? "" : "none";
-      document.getElementById("modalReuse").style.display = data.text ? "none" : "";
+      document.getElementById("modalReuse").style.display = data.text || data.designed ? "none" : "";
       document.getElementById("modalTextLabel").textContent = data.text_on ? "แก้ข้อความ" : "เขียนข้อความบนภาพ";
 
       imageModal.classList.add("show");

@@ -19,15 +19,10 @@ from pathlib import Path
 from PIL import Image
 
 import image_runtime
+from drawing_page import drawing_error, FONT_FACES, KEEP_WORDS, open_page, ORIGIN
 from image_runtime import ProgressReporter, _error, _report, _safe_unlink
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "text_templates"
-FONTS = {  # family: ((weight, file), ...)
-    "Kanit": ((400, "Kanit-Regular"), (600, "Kanit-SemiBold"), (800, "Kanit-ExtraBold")),
-    "Sarabun": ((400, "Sarabun-Regular"), (600, "Sarabun-SemiBold")),
-    "Trirong": ((400, "Trirong-Regular"), (600, "Trirong-SemiBold")),
-    "Itim": ((400, "Itim-Regular"),),
-}
 # Letters that read well on a picture, without Thai marks above and below. A template's `about` block may give its own `chars`.
 MAX_CHARS = {"title": 40, "subtitle": 70, "label": 18, "detail": 90, "points": 45}
 THAI_POINT_CHARS = 30  # Thai says the same in fewer letters: with 45 whole sentences came through as points
@@ -41,8 +36,6 @@ SHORT_SIDE = 1080  # a smaller picture is enlarged to this, so that the letters 
 LONG_SIDE = 3000
 SMALL_SCALE = 0.6  # below this the letters are too small for the template: the caller is asked to shorten the text
 TIMEOUT_SECONDS = 60.0
-ORIGIN = "http://text.local"
-INSTALL_HINT = "In the MCP-imageGen folder run: .venv/bin/pip install playwright==1.60.0 && .venv/bin/python -m playwright install chromium"
 _ABOUT = re.compile(r'<script type="application/json" id="about">(.*?)</script>', re.S)
 
 _LAYOUT = """({fields, points, positions, subjects}) => {
@@ -291,11 +284,7 @@ def _too_long(request: dict[str, object], scale: float, tight: str) -> dict[str,
 
 
 def _page(request: dict[str, object], width: int, height: int) -> str:
-    faces = "".join(
-        f"@font-face{{font-family:{family};font-weight:{weight};src:url({ORIGIN}/fonts/{name}.ttf)}}"
-        for family, files in FONTS.items() for weight, name in files
-    )
-    return f"""<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><style>{faces}
+    return f"""<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><style>{FONT_FACES}
 *{{box-sizing:border-box;margin:0;padding:0}}
 :root{{--accent:{request['accent']};--on-accent:{_on_accent(str(request['accent']))};--w:{width}px;--h:{height}px}}
 html,body{{width:var(--w);background:#000;overflow:hidden}}
@@ -309,41 +298,18 @@ li{{white-space:normal}}
 
 
 async def _draw(request: dict[str, object], picture: Image.Image) -> tuple[bytes, dict[str, object]]:
-    from playwright.async_api import async_playwright
-
     width, height = picture.size
     buffer = io.BytesIO()
     picture.save(buffer, format="PNG", compress_level=1)
-    html = _page(request, width, height)
     subjects = await asyncio.to_thread(find_subjects, picture)
-
-    async def serve(route) -> None:  # the page gets the picture and the fonts; nothing else leaves this program
-        url = route.request.url
-        name = url.removeprefix(f"{ORIGIN}/fonts/").removesuffix(".ttf")
-        if url == f"{ORIGIN}/":
-            await route.fulfill(body=html, content_type="text/html; charset=utf-8")
-        elif url == f"{ORIGIN}/picture.png":
-            await route.fulfill(body=buffer.getvalue(), content_type="image/png")
-        elif any(name == file for files in FONTS.values() for _, file in files):
-            await route.fulfill(body=(TEMPLATE_DIR / "fonts" / f"{name}.ttf").read_bytes(), content_type="font/ttf")
+    async with open_page(_page(request, width, height), {"picture.png": (buffer.getvalue(), "image/png")}, width, height) as (page, _):
+        laid_out = await page.evaluate(_LAYOUT, {**{key: request[key] for key in ("fields", "points", "positions")}, "subjects": subjects})
+        await page.evaluate(KEEP_WORDS)
+        if max(height, laid_out["height"]) != height:  # a template with a band below the picture; vmin must not change, so the clip grows, not the window
+            shot = await page.locator("main").screenshot(type="png")
         else:
-            await route.abort()
-
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True, args=["--disable-gpu", "--force-color-profile=srgb"])
-        try:
-            page = await browser.new_page(viewport={"width": width, "height": height})
-            await page.route("**/*", serve)
-            await page.goto(f"{ORIGIN}/", wait_until="load")
-            laid_out = await page.evaluate(_LAYOUT, {**{key: request[key] for key in ("fields", "points", "positions")}, "subjects": subjects})
-            total = max(height, laid_out["height"])
-            if total != height:  # a template with a band below the picture; vmin must not change, so the clip grows, not the window
-                shot = await page.locator("main").screenshot(type="png")
-            else:
-                shot = await page.screenshot(type="png")
-            return shot, laid_out
-        finally:
-            await browser.close()
+            shot = await page.screenshot(type="png")
+        return shot, laid_out
 
 
 async def compose(
@@ -374,14 +340,8 @@ async def compose(
     await _report(progress, 30, "กำลังวางข้อความบนภาพ")
     try:
         data, laid_out = await asyncio.wait_for(_draw(request, picture), timeout_seconds)
-    except ImportError:
-        return b"", {}, _error("dependency_error", f"Playwright is not installed. {INSTALL_HINT}")
-    except (asyncio.TimeoutError, TimeoutError):
-        return b"", {}, _error("timeout", f"Writing the text took longer than {timeout_seconds:.0f} seconds.")
     except Exception as exc:
-        if "Executable doesn't exist" in str(exc):
-            return b"", {}, _error("dependency_error", f"The browser of Playwright is not installed. {INSTALL_HINT}")
-        return b"", {}, _error("worker_error", f"The text could not be drawn: {type(exc).__name__}: {str(exc).splitlines()[0][:200]}")
+        return b"", {}, drawing_error(exc, timeout_seconds)
     scale = float(laid_out["scale"])  # type: ignore[arg-type]
     laid_out["small"] = scale < SMALL_SCALE
     laid_out["covers_person"] = float(laid_out["person"]) > 0.3  # type: ignore[arg-type]
