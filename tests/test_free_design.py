@@ -48,6 +48,24 @@ class FreeDesign(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(message, result["error"])
         self.assertEqual(self.pictures(), [])
 
+    def test_changes_are_made_in_one_pass_and_only_on_whole_colours_and_numbers(self) -> None:
+        design = "a{color:#fff;background:#fff5e1}b{color:#2e8b57} แมว แมวหลับ 65 #656565 165"
+        cases = (
+            ({"#fff": "#000"}, design.replace("#fff;", "#000;")),
+            ({"#fff": "#000", "#fff5e1": "#e8f5e9"}, design.replace("#fff;", "#000;").replace("#fff5e1", "#e8f5e9")),
+            ({"#fff5e1": "#2e8b57", "#2e8b57": "#fff5e1"}, design.replace("#fff5e1", "X").replace("#2e8b57", "#fff5e1").replace("X", "#2e8b57")),
+            ({"แมว": "หมา", "แมวหลับ": "หมาตื่น"}, design.replace("แมวหลับ", "หมาตื่น").replace("แมว ", "หมา ")),
+            ({"65": "70"}, design.replace(" 65 ", " 70 ")),
+        )
+        with mock.patch.object(free_design, "_read_design", return_value={"design": design}):
+            for changes, wanted in cases:
+                with self.subTest(changes):
+                    record, error = free_design._change("x", changes)
+                    self.assertIsNone(error)
+                    self.assertEqual(record["design"], wanted)
+            for missing in ({"#ff": "#000"}, {"6": "7"}, {"": "x"}):
+                self.assertIsNone(free_design._change("x", missing)[0])
+
     @unittest.skipUnless(BROWSER, "the browser of Playwright is not installed")
     async def test_the_design_is_drawn_and_later_changed_by_its_pieces(self) -> None:
         html = BIG.format("สวัสดี") + f"<img src='{self.picture}' style='position:absolute;left:0;bottom:0;width:100px;height:100px'>"
@@ -81,6 +99,8 @@ class FreeDesign(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Inter by IBM Plex Sans Thai, Georgia by Trirong", " ".join(named["put_right"]).replace("->", "by"))
         linked = "<style>@import url('https://fonts.googleapis.com/css2?family=Prompt');</style>" + BIG.format("ก")
         self.assertTrue((await free_design.design_image(linked))["ok"])
+        away = "<meta http-equiv='refresh' content='0;url=http://a.b/'><base href='http://a.b/'>" + BIG.format("ก")
+        self.assertTrue((await free_design.design_image(away))["ok"])
         # lines set close together are not "on top of each other", whatever their Thai marks
         close = "<div style='font-size:110px;line-height:1.05;padding:60px'>ปีที่ผู้ใหญ่<br>นั่งฟังกตัญญู<div>ที่ชั้นล่าง</div></div>"
         self.assertTrue((await free_design.design_image(close))["ok"])
@@ -92,6 +112,8 @@ class FreeDesign(unittest.IsolatedAsyncioTestCase):
             "letter-spacing taken off Thai text": "<p style='font-size:90px;letter-spacing:4px'>ที่นี่</p>",
             "letters under 24px raised to 24px": BIG.format("ก") + "<p style='font-size:12px'>ตัวเล็ก</p>",
             "1 pale text(s) made stronger": "<body style='background:#222'><p style='font-size:90px;color:#333'>จาง</p></body>",
+            # several texts of one element, live 2026-12-27: the design was refused with "Cannot read properties of null"
+            "3 pale text(s) made stronger": "<body style='background:#222'><p style='font-size:90px;color:#333'>จาง<br>จาง<br>จาง</p></body>",
             "made 5% smaller": "<div style='width:1080px;height:1080px;overflow:hidden'><div style='height:880px'></div><p style='font-size:90px;margin:0'>ท้าย<br>ภาพ</p></div>",
         }
         for what, html in cases.items():

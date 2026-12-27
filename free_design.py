@@ -89,14 +89,14 @@ _SHRINK = """({width, height, z}) => {
 }"""
 
 _STRONGER = """colours => colours.forEach(([n, colour]) => {
-  const el = document.querySelector(`[data-n="${n}"]`)
+  const el = window.textOwners[n]
   el.style.color = colour; el.style.opacity = 1
   if (el.closest('svg')) el.style.fill = colour
 })"""
 
 _MEASURE = """({width, height}) => document.fonts.ready.then(() => {
   (KEEP_WORDS)()
-  const texts = []
+  const texts = [], owners = window.textOwners = []  // one element can own several texts (a <br> between them)
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let node; (node = walker.nextNode()) && texts.length < 400;) {
     const el = node.parentElement, words = node.data.trim()
@@ -124,7 +124,7 @@ _MEASURE = """({width, height}) => document.fonts.ready.then(() => {
       seen += Math.max(0, Math.min(m.right, right) - Math.max(m.left, left)) * Math.max(0, Math.min(m.bottom, bottom) - Math.max(m.top, top))
     }
     const ok = !!el.closest('[data-ok]')
-    el.dataset.n = texts.length
+    owners.push(el)
     texts.push({n: texts.length, line: [rects[0].left, rects[0].top, rects[0].right, rects[0].bottom], words: words.replace(/\\u2060/g, '').replace(/\\s+/g, ' ').slice(0, 40), middles, ok, seen: seen / all, end: Math.max(...rects.map(r => r.bottom)), side: Math.max(...rects.map(r => r.right))})
   }
   const cut = texts.filter(t => !t.ok && t.seen < .97).map(t => ({words: t.words, end: Math.round(t.end), side: Math.round(t.side)}))
@@ -173,12 +173,23 @@ def _own_canvas(html: str) -> tuple[int, int] | None:
 
 
 def _document(html: str, width: int, height: int) -> str:
+    html = re.sub(r"<(?:meta|base)\b[^>]*>", "", html, flags=re.IGNORECASE)  # a refresh or another base would lead the page away
     # The parser drops a second <html>, <head> or <body> tag, so a fragment and a whole document both work
     return f"""<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><style>{FONT_FACES}
 *{{box-sizing:border-box}}
 html,body{{margin:0;padding:0;width:{width}px;height:{height}px;overflow:hidden}}
 body{{position:relative;text-wrap:pretty;background:#fff;color:#111;font-family:Kanit,sans-serif;line-height:1.4}}
 </style></head><body>{html}</body></html>"""
+
+
+def _piece(old: str) -> str:
+    """Where a piece to be changed stands: a colour or a number only as a whole (#fff is not the start of #fff5e1, 65 not a part of 165)."""
+
+    if re.fullmatch(r"#[0-9a-fA-F]+", old):
+        return re.escape(old) + "(?![0-9a-fA-F])"
+    if re.fullmatch(r"[0-9]+", old):
+        return "(?<![0-9])" + "".join(f"(?<!#[0-9a-fA-F]{{{n}}})" for n in range(6)) + old + "(?![0-9])"
+    return re.escape(old)
 
 
 def _change(change_of: str, changes: object) -> tuple[dict[str, object] | None, dict[str, object] | None]:
@@ -189,11 +200,13 @@ def _change(change_of: str, changes: object) -> tuple[dict[str, object] | None, 
     if not isinstance(changes, dict) or not changes or not all(isinstance(new, str) for new in changes.values()):
         return None, _error("validation_error", 'with change_of give changes as find and replace pairs, for example {"#d4a574": "#2e8b57", "Old title": "New title"}.')
     for old, new in changes.items():
-        if not old or old not in html:
+        if not old or not re.search(_piece(old), html):
             return None, _error(
                 "validation_error", f"this piece is not in the design: {old[:120]!r}. Copy it exactly from the design's html:\n{html[:12000]}"
             )
-        html = html.replace(old, new)
+    # all in one pass, the longest first: two colours can change places, and a piece may be the beginning of another one
+    pairs = sorted(changes.items(), key=lambda pair: -len(pair[0]))
+    html = re.sub("|".join(f"({_piece(old)})" for old, _ in pairs), lambda found: pairs[(found.lastindex or 1) - 1][1], html)
     return {**record, "design": html}, None
 
 
@@ -316,7 +329,11 @@ async def design_image(
         html, images = str(record["design"]), list(images or record.get("images") or [])  # type: ignore[call-overload]
         width, height = record["size"]  # type: ignore[misc]
     if not isinstance(html, str) or not html.strip():
-        return _error("validation_error", "html is required: the design as HTML with a <style> block or style attributes.")
+        return _error("validation_error", (
+            "html is required, the whole design written by you as one string; there are no fields such as title or items. "
+            'For example {"html": "<style>.page{width:1080px;height:1350px;background:#fdf6ec;padding:80px}</style>'
+            '<div class=\'page\'><h1>Title</h1><p>Item 65</p></div>", "width": 1080, "height": 1350}.'
+        ))
     if html.strip().startswith("/") and html.strip().endswith((".html", ".htm")):
         try:
             html = Path(html.strip()).read_text(encoding="utf-8")
