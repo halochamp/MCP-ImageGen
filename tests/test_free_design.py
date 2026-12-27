@@ -109,6 +109,13 @@ class FreeDesign(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await free_design.design_image(away))["ok"])
         both = await free_design.design_image(BIG.format("ก"), change_of="/nowhere.png", changes={"a": "b"})
         self.assertTrue(both["ok"], "the whole html beside change_of is a new design")
+        both = await free_design.design_image(BIG.format("ก"), change_of="/nowhere.png", changes="ทำให้เป็นสีเขียว")
+        self.assertTrue(both["ok"], "... also when changes is a sentence")
+        told = await free_design.design_image(change_of=both["output_path"], changes="ทำให้เป็นสีเขียว")
+        self.assertIn("not a description", told["error"])
+        self.assertIn(BIG.format("ก"), told["error"], "the answer holds the html to copy from")
+        for changes in ('{"ก": "ข"}', [{"find": "ก", "replace": "ข"}], {"ก": "ข"}):
+            self.assertTrue((await free_design.design_image(change_of=both["output_path"], changes=changes))["ok"], changes)
         # lines set close together are not "on top of each other", whatever their Thai marks
         close = "<div style='font-size:110px;line-height:1.05;padding:60px'>ปีที่ผู้ใหญ่<br>นั่งฟังกตัญญู<div>ที่ชั้นล่าง</div></div>"
         self.assertTrue((await free_design.design_image(close))["ok"])

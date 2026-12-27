@@ -198,6 +198,11 @@ _VALUE = re.compile(r"#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\([^)]*\)|-?[\d.]+(?:px|em|
 def _pairs(changes: object) -> object:
     """[{"find": a, "replace": b}, ...] means {a: b, ...} (Qwen4, live 2026-12-27)."""
 
+    if isinstance(changes, str):
+        try:
+            changes = json.loads(changes)
+        except ValueError:
+            return None
     if not isinstance(changes, list):
         return changes
     pairs: dict[str, str] = {}
@@ -240,7 +245,11 @@ def _change(change_of: str, changes: object) -> tuple[dict[str, object] | None, 
         return None, _error("validation_error", "change_of must be the output_path or draft of an earlier design_image call; for a new design give html.")
     changes = _pairs(changes)
     if not isinstance(changes, dict) or not changes or not all(isinstance(new, str) for new in changes.values()):
-        return None, _error("validation_error", 'with change_of give changes as find and replace pairs, for example {"#d4a574": "#2e8b57", "Old title": "New title"}.')
+        return None, _error(
+            "validation_error",
+            'changes is not a description: give find and replace pairs, for example {"#d4a574": "#2e8b57", "Old title": "New title"}, '
+            f"with pieces copied exactly from the design's html:\n{html[:12000]}",
+        )
     changes = _with_values_of_variables(html, changes)
     for old, new in changes.items():
         if not old or not re.search(_piece(old), html):
@@ -355,7 +364,7 @@ async def design_image(
     height: int | None = None,
     images: list[str] | None = None,
     change_of: str | None = None,
-    changes: dict[str, str] | None = None,
+    changes: object = None,
     *,
     timeout_seconds: float = TIMEOUT_SECONDS,
     progress: ProgressReporter | None = None,

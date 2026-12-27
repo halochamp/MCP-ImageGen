@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
+from pydantic import WithJsonSchema
 
 import image_runtime
 import free_design
@@ -325,6 +326,10 @@ async def add_text(
     )
 
 
+# Checked in free_design, not by pydantic: its answer to a sentence in `changes` told the model nothing it could use (live 2026-12-27).
+FindAndReplace = Annotated[Any, WithJsonSchema({"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}}, {"type": "null"}]})]
+
+
 @mcp.tool(
     description=(
         "Draw a picture that you design freely in HTML and CSS and return a new PNG (about a second, no model). The result carries "
@@ -337,7 +342,7 @@ async def design_image(
     height: int | None = None,
     images: list[str] | None = None,
     change_of: str | None = None,
-    changes: dict[str, str] | list[dict[str, str]] | None = None,
+    changes: FindAndReplace = None,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> dict[str, object]:
     """Draw `html` on a canvas of width x height, or repeat the earlier design `change_of` with `changes`.
