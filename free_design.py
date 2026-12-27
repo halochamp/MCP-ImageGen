@@ -192,6 +192,21 @@ def _piece(old: str) -> str:
     return re.escape(old)
 
 
+def _with_values_of_variables(html: str, changes: dict[str, str]) -> dict[str, str]:
+    """{"--main": "#2e8b57"} means the VALUE of the variable (live 2026-12-27: the name was replaced, var(#2e8b57) drew no colour at all)."""
+
+    wanted: dict[str, str] = {}
+    for old, new in changes.items():
+        name = old.strip().rstrip(":").strip()
+        value = re.sub(rf"^{re.escape(name)}\s*:", "", new.strip()).strip().rstrip(";").strip()
+        declared = re.findall(rf"(?<![\w-]){re.escape(name)}\s*:[^;}}]*", html) if re.fullmatch(r"--[\w-]+", name) else []
+        if declared and value and not value.startswith("--"):
+            wanted.update({piece: f"{name}:{value}" for piece in declared})
+        else:
+            wanted[old] = new
+    return wanted
+
+
 def _change(change_of: str, changes: object) -> tuple[dict[str, object] | None, dict[str, object] | None]:
     record = _read_design(change_of.strip())
     html = record.get("design")
@@ -199,6 +214,7 @@ def _change(change_of: str, changes: object) -> tuple[dict[str, object] | None, 
         return None, _error("validation_error", "change_of must be the output_path or draft of an earlier design_image call; for a new design give html.")
     if not isinstance(changes, dict) or not changes or not all(isinstance(new, str) for new in changes.values()):
         return None, _error("validation_error", 'with change_of give changes as find and replace pairs, for example {"#d4a574": "#2e8b57", "Old title": "New title"}.')
+    changes = _with_values_of_variables(html, changes)
     for old, new in changes.items():
         if not old or not re.search(_piece(old), html):
             return None, _error(
@@ -320,9 +336,9 @@ async def design_image(
     """Draw the caller's own HTML and CSS as a PNG of width x height."""
 
     started = time.monotonic()
+    if html and change_of:
+        change_of = changes = None  # both given: the html is the whole new design (live 2026-12-27: a second long call for nothing)
     if change_of:
-        if html:
-            return _error("validation_error", "give html (a new design) or change_of with changes, not both.")
         record, error = _change(change_of, changes)
         if record is None:
             return error or _error("validation_error", "invalid change.")

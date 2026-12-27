@@ -37,7 +37,6 @@ class FreeDesign(unittest.IsolatedAsyncioTestCase):
             ({"html": "x" * 60_001}, "at most 60000"),
             ({"html": "x", "images": ["/a.png"] * 5}, "at most 4"),
             ({"html": "x", "images": ["relative.png"]}, "images[1]"),
-            ({"html": "x", "change_of": self.picture}, "not both"),
             ({"change_of": self.picture, "changes": {"a": "b"}}, "earlier design_image call"),
             ({"html": "/nowhere/page.html"}, "could not be read"),
         ]
@@ -49,13 +48,16 @@ class FreeDesign(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.pictures(), [])
 
     def test_changes_are_made_in_one_pass_and_only_on_whole_colours_and_numbers(self) -> None:
-        design = "a{color:#fff;background:#fff5e1}b{color:#2e8b57} แมว แมวหลับ 65 #656565 165"
+        design = ":root{--main:#111;--mai : blue}i{color:var(--main)}a{color:#fff;background:#fff5e1}b{color:#2e8b57} แมว แมวหลับ 65 #656565 165"
         cases = (
             ({"#fff": "#000"}, design.replace("#fff;", "#000;")),
             ({"#fff": "#000", "#fff5e1": "#e8f5e9"}, design.replace("#fff;", "#000;").replace("#fff5e1", "#e8f5e9")),
             ({"#fff5e1": "#2e8b57", "#2e8b57": "#fff5e1"}, design.replace("#fff5e1", "X").replace("#2e8b57", "#fff5e1").replace("X", "#2e8b57")),
             ({"แมว": "หมา", "แมวหลับ": "หมาตื่น"}, design.replace("แมวหลับ", "หมาตื่น").replace("แมว ", "หมา ")),
             ({"65": "70"}, design.replace(" 65 ", " 70 ")),
+            ({"--main": "#fff", "--mai": "red"}, design.replace("--main:#111", "--main:#fff").replace("--mai : blue", "--mai:red")),
+            ({"--main": "--main: #fff;"}, design.replace("--main:#111", "--main:#fff")),
+            ({"--main": "--ink"}, design.replace("--main", "--ink")),
         )
         with mock.patch.object(free_design, "_read_design", return_value={"design": design}):
             for changes, wanted in cases:
@@ -101,6 +103,8 @@ class FreeDesign(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await free_design.design_image(linked))["ok"])
         away = "<meta http-equiv='refresh' content='0;url=http://a.b/'><base href='http://a.b/'>" + BIG.format("ก")
         self.assertTrue((await free_design.design_image(away))["ok"])
+        both = await free_design.design_image(BIG.format("ก"), change_of="/nowhere.png", changes={"a": "b"})
+        self.assertTrue(both["ok"], "the whole html beside change_of is a new design")
         # lines set close together are not "on top of each other", whatever their Thai marks
         close = "<div style='font-size:110px;line-height:1.05;padding:60px'>ปีที่ผู้ใหญ่<br>นั่งฟังกตัญญู<div>ที่ชั้นล่าง</div></div>"
         self.assertTrue((await free_design.design_image(close))["ok"])
