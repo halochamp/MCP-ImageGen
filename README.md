@@ -144,7 +144,16 @@ messages are prefixed `ภาพที่ i/N` and the percentage covers the who
 finished (every image, whether from a queue or a single call) the server also sends a progress message whose second line is
 `file-ready: <absolute path>`; a host that understands it can hand that picture to the user
 immediately instead of waiting for the whole queue. The final result still carries every image, so a host that ignores the line
-loses nothing. A call with
+loses nothing.
+
+After every drawing step (new pictures, edits and reference pictures) the progress message has a second line
+`preview-ready: <absolute path of a small JPEG>`: the picture as it looks so far, half its final width and height. Its file name
+is the finished picture's name, the file is replaced after every step and removed when the picture ends. The web page shows it in
+the large view, the CLI prints its path once per picture. It costs no measurable time and loads no extra model: `step_preview.py`
+turns the latents into colours with a small matrix (`latent_preview.npy`, made by `fit_preview.py`), so the first steps are blurred
+and the colours are only close; the finished picture is not touched.
+
+A call with
 `count` = N takes N times the time of one picture, so the caller's MCP timeout must allow for it.
 
 A call takes about half a minute per image (quick, the default). While it runs the server sends
@@ -340,7 +349,7 @@ The normal suite uses mocked workers and skips the live model test:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m py_compile server.py image_runtime.py worker.py
+.venv/bin/python -m py_compile server.py image_runtime.py worker.py step_preview.py
 ```
 
 Opt into the real MCP stdio smoke (one real image, also checks that

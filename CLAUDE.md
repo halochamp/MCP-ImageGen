@@ -12,7 +12,7 @@
 - Import mflux's native Python API (`QwenImage21`) directly; never use the upstream CLI. Keep the low-RAM recipe in `worker.py` (eval the prompt embeddings before the encoder is freed, 256 px VAE tiles, VAE decode in its own process because in-process freeing is unreliable under memory pressure): footprint ~5.8 GiB, it must stay under 7 GiB so it can run beside a ~35 GB local LLM; measure the whole process tree and also with a cold page cache. Editing (`--edit` stage: K/V cache off, 768 px) is 6.8 GiB; the hard ceiling for any mode is 10 GiB.
 - There is no host-wide lock: separate callers may overlap; the pictures of one call render one after another, each in processes of its own. The first failure stops the queue and the finished pictures come back as `status: "partial"`. Every finished picture is announced with a `file-ready: <absolute path>` progress line.
 - `cli.py` (wrapper `./imagegen`) has `generate`/`gen`, `continue`, `edit`, `status`. Progress goes to stderr, paths or JSON to stdout.
-- The worker reports stage/step progress as JSON lines; the runtime forwards it as MCP progress notifications so the caller can show what the tool is doing.
+- The worker reports stage/step progress as JSON lines; the runtime forwards it as MCP progress notifications so the caller can show what the tool is doing. After every step a `preview-ready: <jpg>` line names the picture so far (`step_preview.py`, numpy only, no VAE; HaloImageStudio has the same file). A preview that fails must never stop the picture.
 - Generated files stay under `work/generated/`. Never commit a picture; keep `.gitignore` as it is.
 - Run unit, stdio-handshake, and opt-in live smoke tests after meaningful runtime changes.
 - Monitor GPU during live MLX tests.

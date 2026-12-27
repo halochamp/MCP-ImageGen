@@ -35,7 +35,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, cast
+
+from step_preview import StepPreview
 
 DECODE_TILE_PX = 256
 MLX_CACHE_LIMIT_BYTES = 1000**3
@@ -55,8 +57,8 @@ def _emit(payload: Mapping[str, object]) -> None:
     sys.stdout.flush()
 
 
-def _progress(stage: str, step: int = 0, total: int = 0) -> None:
-    _emit({"event": "progress", "stage": stage, "step": step, "total": total})
+def _progress(stage: str, step: int = 0, total: int = 0, *, preview: bool = False) -> None:
+    _emit({"event": "progress", "stage": stage, "step": step, "total": total, **({"preview": True} if preview else {})})
 
 
 def _max_rss_bytes() -> int:
@@ -193,6 +195,7 @@ def _run_denoise(request: Mapping[str, object]) -> dict[str, object]:
 
     steps = int(request["steps"])
     latents_path = _latents_path(request)
+    preview = StepPreview(cast(str | None, request.get("preview")))
     # Continuing an earlier picture: it is enlarged, noised as far as step `start_step` and drawn on from there.
     source = request.get("source")
     start = int(request.get("start_step") or 0) if source else 0  # type: ignore[call-overload]
@@ -215,7 +218,7 @@ def _run_denoise(request: Mapping[str, object]) -> dict[str, object]:
             _progress("denoising", 0, steps - start)
 
         def call_in_loop(self, t, seed, prompt, latents, config, time_steps, **_kwargs) -> None:
-            _progress("denoising", t + 1 - start, steps - start)
+            _progress("denoising", t + 1 - start, steps - start, preview=preview.ready)
 
     def save_latents_and_stop(vae, latent, tiling_config=None):
         mx.save_safetensors(str(latents_path), {"latents": latent})
@@ -235,6 +238,7 @@ def _run_denoise(request: Mapping[str, object]) -> dict[str, object]:
             num_seeds=1,
         )
     )
+    model.callbacks.register(preview)  # before Progress, which reports it
     model.callbacks.register(Progress())
     if source:  # MemorySaver makes mflux cut the picture into tiles again; the encode stage has done it in one piece
         model.tiling_config = TilingConfig(vae_decode_tile_size=DECODE_TILE_PX, vae_encode_tiled=False)
@@ -270,6 +274,7 @@ def _run_edit(request: Mapping[str, object]) -> dict[str, object]:
 
     steps = int(request["steps"])
     latents_path = _latents_path(request)
+    preview = StepPreview(cast(str | None, request.get("preview")))
 
     class LowMemoryQwenEdit(qwen_image_21_edit.QwenImage21Edit):
         """QwenImage21Edit that materialises the prompt embeddings right after encoding."""
@@ -286,7 +291,7 @@ def _run_edit(request: Mapping[str, object]) -> dict[str, object]:
             _progress("denoising", 0, steps)
 
         def call_in_loop(self, t, seed, prompt, latents, config, time_steps, **_kwargs) -> None:
-            _progress("denoising", t + 1, steps)
+            _progress("denoising", t + 1, steps, preview=preview.ready)
 
     def save_latents_and_stop(vae, latent, tiling_config=None):
         mx.save_safetensors(str(latents_path), {"latents": latent})
@@ -307,6 +312,7 @@ def _run_edit(request: Mapping[str, object]) -> dict[str, object]:
             num_seeds=1,
         )
     )
+    model.callbacks.register(preview)  # before Progress, which reports it
     model.callbacks.register(Progress())
     try:
         model.generate_image(

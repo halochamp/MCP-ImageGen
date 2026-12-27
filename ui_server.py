@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 from datetime import datetime
 import json
 import os
@@ -467,7 +468,14 @@ def create_app() -> FastAPI:
         queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
 
         async def progress_reporter(value: float, message: str) -> None:
+            message, preview = image_runtime.split_preview(message)
             await queue.put({"type": "progress", "percent": value, "message": message})
+            if preview is not None:
+                try:
+                    data = base64.b64encode(preview.read_bytes()).decode("ascii")
+                except OSError:
+                    return
+                await queue.put({"type": "preview", "message": message, "image": f"data:image/jpeg;base64,{data}"})
 
         recorded: List[Dict[str, Any]] = []
 

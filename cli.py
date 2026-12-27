@@ -197,9 +197,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _make_reporters(quiet: bool):
+    shown = None
+
     async def progress(value: float, message: str) -> None:
+        nonlocal shown
         if not quiet:
-            print(f"[{int(value):3d}%] {message}", file=sys.stderr, flush=True)
+            text, preview = image_runtime.split_preview(message)
+            print(f"[{int(value):3d}%] {text}", file=sys.stderr, flush=True)
+            if preview is not None and preview != shown:
+                shown = preview  # one file per picture, replaced after each step
+                print(f"[preview] {preview}", file=sys.stderr, flush=True)
 
     async def on_image(item: dict[str, object]) -> None:
         if not quiet:

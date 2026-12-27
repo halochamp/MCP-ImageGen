@@ -517,6 +517,33 @@
       transition: transform 0.25s ease;
     }
 
+    .live-preview {
+      position: absolute;
+      inset: 0;
+      display: none;
+      background: var(--bg-input);
+      cursor: default;
+    }
+
+    .live-preview.on { display: block; }
+
+    .live-preview img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .live-preview span {
+      position: absolute;
+      left: 10px;
+      bottom: 10px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.65);
+      color: #fff;
+      font-size: 0.75rem;
+    }
+
     .preview-img:hover {
       transform: scale(1.02);
     }
@@ -1092,6 +1119,10 @@
             <p style="font-size: 0.78rem; margin-top: 4px;">พร้อมรายละเอียดสเปกและปุ่มดาวน์โหลด</p>
           </div>
           <img id="activeImage" class="preview-img" style="display: none;" alt="Preview" />
+          <div class="live-preview" id="livePreview" onclick="event.stopPropagation()">
+            <img id="livePreviewImg" alt="ภาพตัวอย่างระหว่างสร้าง" />
+            <span id="livePreviewText"></span>
+          </div>
         </div>
 
         <!-- Candidates of the latest batch -->
@@ -1617,6 +1648,8 @@
     function selectGalleryCard(filename) {
       const found = galleryImages.find(x => x.filename === filename);
       if (found) {
+        showLivePreview(null);
+        livePreviewOff = isGenerating;
         setActiveImage(found);
         renderGallery();
       }
@@ -1784,6 +1817,7 @@
         showAlert(`สร้างภาพไม่สำเร็จ: ${err.message}`, true);
       } finally {
         clearInterval(timerInterval);
+        showLivePreview(null);
         isGenerating = false;
         btnGenerate.disabled = false;
         btnGenerate.innerHTML = `<span>✨ เจนรูปภาพ (Generate Image)</span>`;
@@ -1803,13 +1837,29 @@
       renderGallery();
     }
 
+    // The picture as it looks after the step just done, on top of the last picture; null takes it away. Someone who looks
+    // at another picture meanwhile is not disturbed until the next picture of the queue starts.
+    let livePreviewOff = false;
+    function showLivePreview(event) {
+      if (!event) livePreviewOff = false;
+      if (event && livePreviewOff) return;
+      if (event) {
+        document.getElementById("livePreviewImg").src = event.image;
+        document.getElementById("livePreviewText").textContent = `ตัวอย่าง · ${event.message}`;
+      }
+      document.getElementById("livePreview").classList.toggle("on", Boolean(event));
+    }
+
     function handleStreamEvent(event) {
-      if (event.type === "progress") {
+      if (event.type === "preview") {
+        showLivePreview(event);
+      } else if (event.type === "progress") {
         progressBar.style.width = `${event.percent}%`;
         progressMessage.textContent = event.message;
       } else if (event.type === "image") {
         // One finished image of the queue: show it now, keep the queue running.
         batchImages.push(event.image);
+        showLivePreview(null);
         if (batchImages.length === 1) setActiveImage(event.image);
         renderCandidates(batchImages, null);
         addToGallery([event.image]);
@@ -1950,6 +2000,8 @@
 
     function reuseModalSettings() {
       if (!modalImageData) return;
+      showLivePreview(null);
+      livePreviewOff = isGenerating;
       setActiveImage(modalImageData);
       reuseActiveSettings();
       closeModal();

@@ -288,6 +288,23 @@ class UIServerTests(unittest.TestCase):
         self.assertEqual({"batch_11.png", "batch_12.png", "batch_13.png"} - set(meta), set())
         self.assertTrue(all(meta[f"batch_{n}.png"]["prompt"] == "A teapot" for n in (11, 12, 13)))
 
+    def test_stream_sends_the_preview_of_a_step_inside_the_event(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            preview = Path(folder) / "a.jpg"
+            preview.write_bytes(b"jpeg")
+
+            async def fake(*_: object, progress=None, **__: object) -> dict[str, object]:
+                await progress(43, f"กำลังสร้างภาพ 1/4\npreview-ready: {preview}")
+                await progress(59, "กำลังสร้างภาพ 2/4\npreview-ready: /gone.jpg")
+                return {"ok": False, "error_type": "worker_error", "error": "x"}
+
+            with patch.object(ui_server.image_runtime, "generate_image", new=fake):
+                resp = self.client.post("/api/generate/stream", json={"prompt": "x"})
+        events = [e for e in self._sse_events(resp) if e["type"] in ("progress", "preview")]
+        self.assertEqual([e["type"] for e in events], ["progress", "preview", "progress"])
+        self.assertEqual([e["message"] for e in events], ["กำลังสร้างภาพ 1/4", "กำลังสร้างภาพ 1/4", "กำลังสร้างภาพ 2/4"])
+        self.assertEqual(events[1]["image"], "data:image/jpeg;base64,anBlZw==")
+
     def test_partial_batch_keeps_the_finished_images_and_says_so(self) -> None:
         fake = self._batch_side_effect([21, 22], stop_with={"error_type": "worker_error", "error": "boom"})
         with patch.object(ui_server.image_runtime, "generate_image", new=fake):

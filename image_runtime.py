@@ -29,6 +29,9 @@ SEND_FILE_HINT = (
 
 # A progress message line that tells the host "this output file is finished" (see server.py).
 FILE_READY_PREFIX = "file-ready: "
+# Same, for the picture as it looks after the step just done: a small JPEG, replaced by the next step and gone when the
+# picture is finished. It has the name of the finished picture, so a host can swap one for the other.
+PREVIEW_READY_PREFIX = "preview-ready: "
 
 # Same, when one call returned several images (count > 1): one send_file call takes them all.
 SEND_FILES_HINT = (
@@ -87,6 +90,7 @@ REFERENCE_KV_CACHE = os.environ.get("MCP_IMAGEGEN_REFERENCE_KV_CACHE", "1") == "
 # uncached picture (0.4 = 114.1 s, 28.7 dB). Set MCP_IMAGEGEN_STEP_CACHE_RATIO=0 for the exact uncached picture.
 STEP_CACHE_RATIO = float(os.environ.get("MCP_IMAGEGEN_STEP_CACHE_RATIO", "0.25"))
 INPUT_DIR = PROJECT_DIR / "work" / "inputs"
+PREVIEW_DIR = PROJECT_DIR / "work" / "previews"
 INPUT_RETENTION_SECONDS = 60 * 60
 MAX_INPUT_BYTES = 25 * 1024 * 1024
 MAX_INPUT_PIXELS = 50_000_000
@@ -493,6 +497,26 @@ def _stage_report(stage: str, step: int, total: int, elapsed: float | None = Non
     return value, message
 
 
+def split_preview(message: str) -> tuple[str, Path | None]:
+    """A progress message without its preview line, and the preview file that line named."""
+
+    text, found, path = message.partition(f"\n{PREVIEW_READY_PREFIX}")
+    return text, Path(path) if found else None
+
+
+def _preview_path(output: Path) -> Path | None:
+    """Where the worker puts the preview of `output`; None (no previews) when the folder cannot be made."""
+
+    try:
+        PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+        for stale in PREVIEW_DIR.iterdir():  # left behind by a run that was killed
+            if time.time() - stale.stat().st_mtime > HIGH_TIMEOUT_SECONDS:
+                _safe_unlink(stale)
+    except OSError:
+        return None
+    return PREVIEW_DIR.resolve() / f"{output.stem}.jpg"
+
+
 async def _run_worker(
     request: Mapping[str, object],
     *,
@@ -500,6 +524,9 @@ async def _run_worker(
     progress: "ProgressReporter | None" = None,
 ) -> dict[str, object]:
     output_paths = [Path(str(request["output"])).resolve()]
+    preview = _preview_path(output_paths[0]) if progress is not None else None
+    if preview is not None:
+        request = {**request, "preview": str(preview)}
     process: object | None = None
     started = time.perf_counter()
     result: dict[str, object] | None = None
@@ -532,6 +559,8 @@ async def _run_worker(
             if data.get("event") == "progress":
                 last = (str(data.get("stage", "")), int(data.get("step", 0)), int(data.get("total", 0)))
                 value, message = _stage_report(*last)
+                if preview is not None and data.get("preview") is True:
+                    message += f"\n{PREVIEW_READY_PREFIX}{preview}"
                 await _report(progress, value, message)
             elif "ok" in data:
                 result = data
@@ -577,6 +606,9 @@ async def _run_worker(
         return _error(
             "worker_error", f"Could not run image worker: {type(exc).__name__}."
         )
+    finally:
+        if preview is not None:
+            _unlink_all([preview, preview.with_suffix(".part")])
 
     elapsed = time.perf_counter() - started
     returncode = getattr(process, "returncode", None)
