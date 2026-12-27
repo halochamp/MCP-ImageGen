@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import base64
 from datetime import datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -26,10 +27,12 @@ import webbrowser
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from PIL import Image
 from pydantic import BaseModel, Field
 import uvicorn
 
 import image_runtime
+import text_overlay
 
 PROJECT_DIR = Path(__file__).resolve().parent
 GENERATED_DIR = PROJECT_DIR / "work" / "generated"
@@ -70,6 +73,21 @@ def _save_raw_gallery_meta(meta: Dict[str, Dict[str, Any]]) -> None:
         print(f"[ui_server] Warning: error saving gallery_meta.json: {exc}", file=sys.stderr)
 
 
+def text_entry(record: Dict[str, Any]) -> Dict[str, Any]:
+    """What the page needs of a picture with words on it: the words, and the picture below them when it can be opened here."""
+
+    text = record.get("text")
+    if not isinstance(text, dict):
+        return {}
+    entry: Dict[str, Any] = {"prompt": "ข้อความ: " + str(text.get("title", "")).replace("*", ""), "text": text}
+    original = Path(str(record.get("original_path", "")))
+    if original.parent == GENERATED_DIR.resolve():
+        entry["text_on"] = {"reference_filename": original.name}
+    elif original.parent == REFERENCE_DIR.resolve() and REFERENCE_ID_RE.match(original.name):
+        entry["text_on"] = {"reference_id": original.name}
+    return entry
+
+
 def get_all_gallery_images() -> List[Dict[str, Any]]:
     """Scan work/generated for regular PNG files and reconcile with gallery_meta."""
     ensure_work_dirs()
@@ -92,8 +110,6 @@ def get_all_gallery_images() -> List[Dict[str, Any]]:
             dirty = True
 
     # Index any unindexed disk images
-    from PIL import Image
-
     for fname, st in disk_files.items():
         if fname not in meta:
             w, h = 1024, 1024
@@ -106,6 +122,7 @@ def get_all_gallery_images() -> List[Dict[str, Any]]:
             meta[fname] = {
                 "filename": fname,
                 "prompt": record.get("prompt") or "Unrecorded prompt (prior generation)",
+                **text_entry(record),
                 "width": w,
                 "height": h,
                 "steps": record.get("steps", image_runtime.DEFAULT_STEPS),
@@ -200,11 +217,27 @@ class GenerateRequest(BaseModel):
     )
 
 
+class TextRequest(BaseModel):
+    """Words over ONE picture: an uploaded one (reference_id) or one of the gallery (reference_filename)."""
+
+    reference_id: Optional[str] = None
+    reference_filename: Optional[str] = None
+    template: str
+    title: str
+    subtitle: Optional[str] = None
+    label: Optional[str] = None
+    detail: Optional[str] = None
+    points: Optional[List[str]] = None
+    position: Optional[str] = None
+    color: Optional[str] = None
+    preview: bool = Field(default=False, description="only show it: a small picture inside the answer, nothing is stored")
+
+
 class ReferenceError(Exception):
     """The reference the request names is not usable (the message is shown to the user)."""
 
 
-def resolve_reference(req: "GenerateRequest") -> Optional[str]:
+def resolve_reference(req: "GenerateRequest | TextRequest") -> Optional[str]:
     """The absolute path of the request's ONE reference picture, or None when it has none.
 
     Only files this server itself stored are accepted (work/references/<id> or work/generated/<name>.png), never a
@@ -214,7 +247,7 @@ def resolve_reference(req: "GenerateRequest") -> Optional[str]:
         return None
     if req.reference_id is not None and req.reference_filename is not None:
         raise ReferenceError("Only ONE reference picture is accepted: choose an uploaded file or a gallery picture, not both.")
-    if req.prompts or req.count != image_runtime.DEFAULT_COUNT:
+    if isinstance(req, GenerateRequest) and (req.prompts or req.count != image_runtime.DEFAULT_COUNT):
         raise ReferenceError("Reference mode renders ONE image per call: turn off multi-prompt and set the count to 1.")
     if req.reference_id is not None:
         if not REFERENCE_ID_RE.match(req.reference_id):
@@ -224,6 +257,15 @@ def resolve_reference(req: "GenerateRequest") -> Optional[str]:
             raise ReferenceError("The uploaded reference picture is gone: upload it again.")
         return str(target)
     return gallery_picture(req.reference_filename)
+
+
+def small_picture(data: bytes) -> str:
+    with Image.open(io.BytesIO(data)) as picture:
+        shown = picture.convert("RGB")
+    shown.thumbnail((1200, 1200))
+    buffer = io.BytesIO()
+    shown.save(buffer, format="JPEG", quality=88)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def gallery_picture(name: str) -> str:
@@ -409,6 +451,64 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Reference not found")
         media = {".png": "image/png", ".webp": "image/webp"}.get(target.suffix, "image/jpeg")
         return FileResponse(str(target), media_type=media, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/text/templates")
+    async def api_text_templates() -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "colors": text_overlay.COLORS,
+            "max_points": text_overlay.MAX_POINTS,
+            "templates": [
+                {
+                    "id": name,
+                    "name": about.get("th", {}).get("name", name),
+                    "use": about.get("th", {}).get("use", about["use"]),
+                    "fields": {**about["fields"], **about.get("th", {}).get("fields", {})},
+                    "good_length": text_overlay.field_limits(name),
+                    "positions": about["positions"],
+                    "color": about["color"],
+                }
+                for name, about in text_overlay.TEMPLATES.items()
+            ],
+        }
+
+    text_lock = asyncio.Lock()  # one browser at a time, however fast someone types
+
+    @app.post("/api/text")
+    async def api_text(req: TextRequest) -> JSONResponse:
+        """The user chose template, words, place and colour on the page; only what cannot be drawn is refused."""
+
+        try:
+            picture = resolve_reference(req)
+            if picture is None:
+                raise ReferenceError("Choose a picture first.")
+        except ReferenceError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        fields = {name: getattr(req, name) for name in ("title", "subtitle", "label", "detail")}
+        async with text_lock:
+            if req.preview:
+                data, laid_out, error = await text_overlay.compose(
+                    picture, req.template, fields, req.points, req.position, req.color, by_user=True
+                )
+            else:
+                error = result = await text_overlay.add_text(
+                    picture, req.template, **fields, points=req.points, position=req.position, color=req.color, by_user=True
+                )
+                if result.get("ok") is True:
+                    name = Path(str(result["output_path"])).name
+                    entry = next(item for item in get_all_gallery_images() if item["filename"] == name)
+                    return JSONResponse({"ok": True, "image": entry})
+        if error is not None:
+            if error.get("too_long"):
+                error = {**error, "error": "ข้อความยาวเกินกว่าที่แบบนี้ใส่ได้ ลองย่อข้อความ หรือเลือกแบบอื่น"}
+            return JSONResponse(error, status_code=400 if error.get("error_type") == "validation_error" else 500)
+        return JSONResponse(
+            {
+                "ok": True,
+                "image": await asyncio.to_thread(small_picture, data),
+                **{key: laid_out[key] for key in ("position", "small", "covers_person")},
+            }
+        )
 
     @app.post("/api/generate")
     async def api_generate(req: GenerateRequest) -> JSONResponse:

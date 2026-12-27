@@ -198,7 +198,7 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
 
     def test_public_defaults_are_fixed(self) -> None:
         signature = inspect.signature(server.generate_image)
-        self.assertEqual(signature.parameters["aspect_ratio"].default, "1:1")
+        self.assertIsNone(signature.parameters["aspect_ratio"].default)  # none: 1:1, or the shape the prompt names
         self.assertEqual(signature.parameters["steps"].default, 25)
         self.assertEqual(signature.parameters["seed"].default, None)
         self.assertEqual(signature.parameters["count"].default, 1)
@@ -234,7 +234,19 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((seen["reference_image"], seen["count"], seen["prompts"]), ("/tmp/ref.png", 1, None))
         self.assertTrue(any("file-ready: /tmp/new.png" in str(message) for _, _, message in context.events), context.events)
 
-    def test_implementation_has_exactly_the_two_public_tools(self) -> None:
+    async def test_thai_letters_in_a_prompt_are_sent_to_add_text(self) -> None:
+        with patch.object(server.image_runtime, "generate_image") as generate, patch.object(server.image_runtime, "edit_image") as edit:
+            for result in (
+                await server.generate_image(prompt='A poster with the text "เทศกาล"'),
+                await server.generate_image(prompts=["a cat", "แมว"]),
+                await server.edit_image("เปลี่ยนสี", "/tmp/x.png"),
+            ):
+                self.assertFalse(result["ok"])
+                self.assertIn("add_text", str(result["error"]))
+        generate.assert_not_called()
+        edit.assert_not_called()
+
+    def test_implementation_has_exactly_the_three_public_tools(self) -> None:
         tree = ast.parse((PROJECT_DIR / "server.py").read_text(encoding="utf-8"))
         tool_names = []
         for node in tree.body:
@@ -250,7 +262,7 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
                     ):
                         if decorator.func.attr == "tool":
                             tool_names.append(node.name)
-        self.assertEqual(tool_names, ["generate_image", "edit_image"])
+        self.assertEqual(tool_names, ["generate_image", "edit_image", "add_text"])
 
 
 if __name__ == "__main__":

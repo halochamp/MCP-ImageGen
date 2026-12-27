@@ -1,0 +1,41 @@
+<script type="application/json" id="about">
+{
+ "order": 6,
+ "use": "Tips, steps or a summary: a title and 2-6 points in a panel beside the picture's subject.",
+ "fields": {
+  "title": "the heading",
+  "points": "list of 2-6 short texts",
+  "detail": "a small line at the end, such as the source"
+ },
+ "positions": [
+  "left",
+  "right"
+ ],
+ "color": "yellow",
+ "th": {
+  "name": "สรุปเป็นข้อ",
+  "use": "หัวข้อกับ 2-6 ข้อ ในแผ่นข้างตัวแบบของภาพ",
+  "fields": {
+   "title": "หัวข้อ",
+   "points": "ข้อความแต่ละข้อ (บรรทัดละข้อ)",
+   "detail": "บรรทัดเล็กท้ายภาพ เช่น ที่มา"
+  }
+ }
+}
+</script>
+<style>
+.zone{position:absolute;top:0;bottom:0;left:0;width:56%;background:rgba(10,14,24,.8);border-right:.9vmin solid var(--accent);padding:6vmin 5vmin;display:flex;align-items:center}
+[data-position=right] .zone{left:auto;right:0;border-right:0;border-left:.9vmin solid var(--accent)}
+.zone>.fit{width:100%;height:100%;display:flex;align-items:center}
+.fit>div{width:100%}
+.title{font-weight:800;font-size:calc(var(--s)*7.6vmin);line-height:1.24}
+ul{list-style:none;margin-top:calc(var(--s)*3.4vmin)}
+li{position:relative;font-size:calc(var(--s)*4.3vmin);line-height:1.4;padding-left:1.25em;margin-top:.55em}
+li::before{content:"";position:absolute;left:0;top:.45em;width:.52em;height:.52em;border-radius:.12em;background:var(--accent)}
+.detail{font-size:calc(var(--s)*3vmin);color:#c9ced8;margin-top:1.4em}
+@media (max-aspect-ratio:1/1){
+ .zone,[data-position=right] .zone{top:auto;left:0;right:0;width:auto;height:58%;border:0;border-top:.9vmin solid var(--accent)}
+}
+</style>
+<main><img class="picture" src="{{picture}}" alt=""><div class="over"><div class="zone" data-solid><div class="fit" data-fit="1.6"><div>
+<div class="title" data-field="title"></div><ul data-field="points"></ul><div class="detail" data-field="detail"></div></div></div></div></div></main>

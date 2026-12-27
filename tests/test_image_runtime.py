@@ -786,6 +786,19 @@ class QueuedBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["error_type"], "worker_error")
         self.assertEqual(self.seeds, [10])
 
+    async def test_a_shape_named_only_in_the_prompt_is_used(self) -> None:
+        for prompt, shape in (
+            ("Photorealistic photograph, vertical 9:16 composition, warm mood.", "9:16"),
+            ("A wide lake, 16:9 landscape", "16:9"),
+            ("A poster, aspect ratio 4:3", "4:3"),
+            ("A clock that shows 9:16 on a wall", "1:1"),
+            ("A cat", "1:1"),
+            (None, "1:1"),
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(image_runtime.shape_in_prompt(prompt), shape)
+        self.assertEqual(image_runtime.shape_in_prompt("vertical 9:16", "landscape 16:9"), "1:1")
+
     async def test_two_batches_at_once_can_run_concurrently(self) -> None:
         with self._patched():
             first, second = await asyncio.gather(

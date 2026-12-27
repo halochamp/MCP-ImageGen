@@ -1,0 +1,29 @@
+<script type="application/json" id="about">
+{
+ "order": 9,
+ "use": "Meme: white outlined words at the top and the bottom edge, the picture stays clear.",
+ "fields": {
+  "title": "the words at the top",
+  "subtitle": "the words at the bottom"
+ },
+ "positions": [
+  "top"
+ ],
+ "color": "yellow",
+ "th": {
+  "name": "มีม",
+  "use": "ตัวขาวขอบดำ บนและล่างของภาพ",
+  "fields": {
+   "title": "ข้อความบน",
+   "subtitle": "ข้อความล่าง"
+  }
+ }
+}
+</script>
+<style>
+.zone{position:absolute;left:4vmin;right:4vmin;top:3vmin;height:32%;text-align:center}
+.zone.low{top:auto;bottom:3vmin;display:flex;align-items:flex-end;justify-content:center}
+.words{font-weight:800;font-size:calc(var(--s)*10vmin);line-height:1.24;-webkit-text-stroke:calc(var(--s)*1.8vmin) #000;paint-order:stroke fill}
+</style>
+<main><img class="picture" src="{{picture}}" alt=""><div class="over"><div class="zone" data-fit="1"><div><div class="words" data-field="title"></div></div></div>
+<div class="zone low" data-fit="1" data-if="subtitle"><div><div class="words" data-field="subtitle"></div></div></div></div></main>

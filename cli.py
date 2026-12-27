@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Sequence, cast
 
 import image_runtime
+import text_overlay
 
 
 def _resolve_input_path(raw: str | None) -> str | None:
@@ -54,7 +55,7 @@ def _copy_outputs(result: dict[str, object], output_arg: str) -> list[str]:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="imagegen",
-        description="Local Qwen Image 2.1 CLI (generate, edit, reference mode, status).",
+        description="Local Qwen Image 2.1 CLI (generate, edit, reference mode, text over a picture, status).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -188,6 +189,25 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ed.add_argument("--json", action="store_true", help="Print the full result as JSON to stdout.")
     ed.add_argument("-q", "--quiet", action="store_true", help="Suppress progress output on stderr.")
+
+    # ---- text ----
+    tx = sub.add_parser(
+        "text",
+        help="Write text over a picture with a ready template (about a second).",
+        description="Templates:\n" + text_overlay.template_guide(),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    tx.add_argument("image_path", help="Path to the picture; it is not changed.")
+    tx.add_argument("template", choices=list(text_overlay.TEMPLATES), help="The design.")
+    tx.add_argument("title", help="The main words. \\n starts a new line, *words* get the accent colour.")
+    for name in ("subtitle", "label", "detail"):
+        tx.add_argument(f"--{name}", default=None, help=f"{name} (see the template's fields).")
+    tx.add_argument("--point", action="append", dest="points", default=None, help="One point of a list; pass it several times.")
+    tx.add_argument("--position", default=None, help="Where the words go, if the template has a choice.")
+    tx.add_argument("--color", default=None, help=f"Accent colour: {', '.join(text_overlay.COLORS)} or #RRGGBB.")
+    tx.add_argument("-o", "--output", default=None, help="Optional destination file or directory to copy the PNG into.")
+    tx.add_argument("--json", action="store_true", help="Print the full result as JSON to stdout.")
+    tx.add_argument("-q", "--quiet", action="store_true", help="Suppress progress output on stderr.")
 
     # ---- status ----
     st = sub.add_parser("status", help="Check local pinned model readiness and runtime settings.")
@@ -355,6 +375,11 @@ async def _run_async(args: argparse.Namespace) -> int:
             quality=args.quality,
             progress=progress,
             timeout_seconds=args.timeout,
+        )
+    elif args.command == "text":
+        result = await text_overlay.add_text(
+            cast(str, _resolve_input_path(args.image_path)), args.template, args.title, args.subtitle, args.label, args.detail,
+            args.points, args.position, args.color, progress=progress,
         )
     else:  # pragma: no cover
         return 2

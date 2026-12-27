@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,8 @@ PROJECT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_DIR))
 
 import ui_server  # noqa: E402
+
+BROWSER = (Path.home() / "Library/Caches/ms-playwright").is_dir() and importlib.util.find_spec("playwright") is not None
 
 
 class UIServerTests(unittest.TestCase):
@@ -462,6 +465,47 @@ class UIServerTests(unittest.TestCase):
         self.assertTrue(mock_gen.await_args.kwargs["reference_image"].endswith(reference_id))
         bad = self.client.post("/api/generate/stream", json={"prompt": "x", "reference_id": reference_id, "count": 2})
         self.assertEqual(bad.status_code, 400)
+
+    def _text_client(self):
+        for name, value in (("GENERATED_DIR", self.generated_dir),):
+            p = patch.object(ui_server.image_runtime, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self._create_sample_png("base.png", 1024, 1024)
+        return {"reference_filename": "base.png", "template": "cover", "title": "สวัสดี"}
+
+    def test_every_template_is_offered_with_thai_names(self) -> None:
+        body = self.client.get("/api/text/templates").json()
+        self.assertEqual({t["id"] for t in body["templates"]}, set(ui_server.text_overlay.TEMPLATES))
+        for template in body["templates"]:
+            for shown in (template["name"], template["use"], *template["fields"].values()):
+                self.assertRegex(shown, "[ก-๙]", template["id"])
+
+    @unittest.skipUnless(BROWSER, "the browser of Playwright is not installed")
+    def test_text_is_shown_first_and_stored_only_when_asked(self) -> None:
+        request = self._text_client()
+        shown = self.client.post("/api/text", json={**request, "preview": True}).json()
+        self.assertTrue(shown["image"].startswith("data:image/jpeg;base64,"), shown)
+        self.assertEqual((shown["position"], shown["small"]), ("bottom", False))
+        self.assertEqual([p.name for p in self.generated_dir.glob("*.png")], ["base.png"])
+        made = self.client.post("/api/text", json={**request, "position": "top", "color": "red"}).json()["image"]
+        self.assertEqual(made["text"], {"template": "cover", "title": "สวัสดี", "position": "top", "color": "red"})
+        self.assertEqual((made["text_on"], made["prompt"]), ({"reference_filename": "base.png"}, "ข้อความ: สวัสดี"))
+        refused = self.client.post("/api/generate", json={"continue_filenames": [made["filename"]]})
+        self.assertIn("words written on it", refused.json()["error"])
+
+    @unittest.skipUnless(BROWSER, "the browser of Playwright is not installed")
+    def test_the_user_may_write_more_than_an_agent(self) -> None:
+        request = {**self._text_client(), "title": "คำ" * 40, "preview": True}
+        self.assertEqual(self.client.post("/api/text", json=request).status_code, 200)
+        refused = self.client.post("/api/text", json={**request, "title": "คำ " * 190})
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("ยาวเกิน", refused.json()["error"])
+
+    def test_text_takes_only_pictures_of_this_server(self) -> None:
+        request = self._text_client()
+        for bad in ({"reference_filename": "../x.png"}, {"reference_filename": None}, {"reference_id": "../../etc/passwd", "reference_filename": None}):
+            self.assertEqual(self.client.post("/api/text", json={**request, **bad}).status_code, 400, bad)
 
     def test_the_page_offers_exactly_one_reference_picture_input(self) -> None:
         html = (PROJECT_DIR / "ui" / "index.html").read_text(encoding="utf-8")

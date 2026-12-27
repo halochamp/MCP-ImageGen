@@ -16,7 +16,7 @@ import image_runtime  # noqa: E402
 
 
 class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_server_lists_exactly_the_two_tools_with_safe_schemas(self) -> None:
+    async def test_server_lists_exactly_the_three_tools_with_safe_schemas(self) -> None:
         env = dict(os.environ)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         parameters = StdioServerParameters(
@@ -31,7 +31,7 @@ class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(initialized.serverInfo.name, "MCP-imageGen")
                 result = await session.list_tools()
                 self.assertEqual(
-                    {tool.name for tool in result.tools}, {"generate_image", "edit_image"}
+                    {tool.name for tool in result.tools}, {"generate_image", "edit_image", "add_text"}
                 )
                 tools = {tool.name: tool for tool in result.tools}
                 edit_properties = tools["edit_image"].inputSchema["properties"]
@@ -39,13 +39,16 @@ class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(edit_properties["steps"]["default"], 25)
                 for hidden in ("model", "snapshot", "output", "guidance", "negative_prompt", "mask", "strength"):
                     self.assertNotIn(hidden, edit_properties)
+                text = tools["add_text"].inputSchema
+                self.assertEqual(text["required"], ["image_path", "template", "title"])
+                self.assertIn("poster", text["properties"]["template"]["enum"])
                 properties = tools["generate_image"].inputSchema["properties"]
                 self.assertEqual(
                     set(properties), {"prompt", "aspect_ratio", "steps", "seed", "count", "prompts", "reference_image", "continue_from", "quality"}
                 )
                 self.assertNotIn("prompt", tools["generate_image"].inputSchema.get("required", []))
                 self.assertIn("prompts", properties)
-                self.assertEqual(properties["aspect_ratio"]["default"], "1:1")
+                self.assertIsNone(properties["aspect_ratio"]["default"])
                 self.assertEqual(properties["steps"]["default"], 25)
                 self.assertEqual(properties["count"]["default"], 1)
                 for schema in (properties, edit_properties):

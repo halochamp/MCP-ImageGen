@@ -1,0 +1,35 @@
+<script type="application/json" id="about">
+{
+ "order": 4,
+ "use": "A quotation or a thought to share: calm serif letters in the middle of the darkened picture.",
+ "fields": {
+  "title": "the quotation, without quotation marks",
+  "detail": "who said it"
+ },
+ "positions": [
+  "center"
+ ],
+ "color": "gold",
+ "chars": {
+  "title": 130
+ },
+ "th": {
+  "name": "คำคม",
+  "use": "ตัวอักษรเรียบสงบกลางภาพที่หรี่แสงลง",
+  "fields": {
+   "title": "ข้อความ (ไม่ต้องใส่เครื่องหมายคำพูด)",
+   "detail": "ผู้พูด"
+  }
+ }
+}
+</script>
+<style>
+.over{background:rgba(8,10,16,.56)}
+.zone{position:absolute;inset:9vmin;display:flex;align-items:center;justify-content:center;text-align:center;font-family:Trirong,serif}
+.mark{font-weight:600;font-size:calc(var(--s)*17vmin);line-height:.8;height:.42em;color:var(--accent)}
+.title{font-weight:600;font-size:calc(var(--s)*7.2vmin);line-height:1.55}
+.detail{font-size:calc(var(--s)*4vmin);line-height:1.5;margin-top:1.3em;color:#eee}
+.detail::before{content:"";display:block;width:9vmin;height:.4vmin;background:var(--accent);margin:0 auto 1em}
+</style>
+<main><img class="picture" src="{{picture}}" alt=""><div class="over"><div class="zone" data-fit="1.1"><div>
+<div class="mark">“</div><div class="title" data-field="title"></div><div class="detail" data-field="detail"></div></div></div></div></main>

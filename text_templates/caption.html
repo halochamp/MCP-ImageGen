@@ -1,0 +1,41 @@
+<script type="application/json" id="about">
+{
+ "order": 7,
+ "use": "Text in a white band BELOW the picture, which stays fully visible: news, product or photo with an explanation. The result is taller than the picture.",
+ "fields": {
+  "title": "the heading",
+  "subtitle": "the explanation, 1-3 sentences",
+  "label": "a short tag above it",
+  "detail": "a small line at the end, such as the source"
+ },
+ "positions": [
+  "bottom"
+ ],
+ "color": "blue",
+ "chars": {
+  "title": 60,
+  "subtitle": 160
+ },
+ "th": {
+  "name": "แถบใต้ภาพ",
+  "use": "ข้อความอยู่ในแถบขาวใต้ภาพ ภาพเห็นครบทั้งใบ",
+  "fields": {
+   "title": "หัวข้อ",
+   "subtitle": "คำอธิบาย 1-3 ประโยค",
+   "label": "ป้ายเล็กด้านบน",
+   "detail": "บรรทัดเล็กท้ายสุด เช่น ที่มา"
+  }
+ }
+}
+</script>
+<style>
+main{background:#fff;color:#14171f}
+em{color:var(--accent)}
+.band{padding:5vmin 6vmin 5.5vmin;border-top:1vmin solid var(--accent)}
+.label{font-weight:600;font-size:3.8vmin;color:var(--accent);margin-bottom:.3em}
+.title{font-weight:800;font-size:8vmin;line-height:1.28}
+.subtitle{font-family:Sarabun,sans-serif;font-size:4.9vmin;line-height:1.55;margin-top:.5em;color:#30343f;text-wrap:pretty}
+.detail{font-family:Sarabun,sans-serif;font-size:3.5vmin;color:#737986;margin-top:1em}
+</style>
+<main><img class="picture" src="{{picture}}" alt=""><div class="band"><div class="label" data-field="label"></div><div class="title" data-field="title"></div>
+<div class="subtitle" data-field="subtitle"></div><div class="detail" data-field="detail"></div></div></main>

@@ -1,0 +1,39 @@
+<script type="application/json" id="about">
+{
+ "order": 3,
+ "use": "Event poster or announcement: the name at the top, date and place in a band at the bottom.",
+ "fields": {
+  "title": "name of the event",
+  "subtitle": "one line below it",
+  "label": "a small line above it, such as the host",
+  "detail": "date, time, place; one per line"
+ },
+ "positions": [
+  "top"
+ ],
+ "color": "yellow",
+ "th": {
+  "name": "โปสเตอร์",
+  "use": "งานอีเวนต์หรือประกาศ ชื่องานอยู่บน วันและสถานที่อยู่ล่าง",
+  "fields": {
+   "title": "ชื่องาน",
+   "subtitle": "บรรทัดรอง",
+   "label": "บรรทัดเล็กด้านบน เช่น ผู้จัด",
+   "detail": "วัน เวลา สถานที่ (บรรทัดละอย่าง)"
+  }
+ }
+}
+</script>
+<style>
+.over{background:linear-gradient(to bottom,rgba(0,0,0,.78) 0,rgba(0,0,0,.35) 38%,rgba(0,0,0,0) 55%,rgba(0,0,0,0) 62%,rgba(0,0,0,.82) 86%)}
+.zone{position:absolute;left:7vmin;right:7vmin;top:7vmin;height:44%;text-align:center}
+.label{font-weight:600;font-size:calc(var(--s)*3.6vmin);color:var(--accent);margin-bottom:.4em}
+.title{font-weight:800;font-size:calc(var(--s)*11.5vmin);line-height:1.22;text-shadow:0 .03em .2em rgba(0,0,0,.55)}
+.subtitle{font-size:calc(var(--s)*4.6vmin);line-height:1.4;margin-top:.4em}
+.zone.low{top:auto;bottom:6vmin;height:24%;display:flex;align-items:flex-end;justify-content:center}
+.low>div{border-top:.55vmin solid var(--accent);padding-top:2.4vmin;min-width:60%}
+.detail{font-weight:600;font-size:calc(var(--s)*4.6vmin);line-height:1.45}
+</style>
+<main><img class="picture" src="{{picture}}" alt=""><div class="over"><div class="zone" data-fit="1.1"><div>
+<div class="label" data-field="label"></div><div class="title" data-field="title"></div><div class="subtitle" data-field="subtitle"></div></div></div>
+<div class="zone low" data-fit="1.3" data-if="detail"><div><div class="detail" data-field="detail"></div></div></div></div></main>

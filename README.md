@@ -7,8 +7,9 @@ remote image API: the only model is Qwen Image 2.1 (4-bit, run with
 process tree stays between **5.5 and 8 GiB** in every mode, so it can run next to
 a large local LLM.
 
-- Two MCP tools: `generate_image` (text to picture) and `edit_image` (change an
-  existing picture by instruction).
+- Three MCP tools: `generate_image` (text to picture), `edit_image` (change an
+  existing picture by instruction) and [`add_text`](#add_text) (words over any picture from
+  nine ready templates, Thai and English, in about a second).
 - Three qualities: `quick` (the default, about half a minute), `standard` and `high`
   (a larger, finer picture). A quick picture you like can be
   [continued in high quality](#continue-a-quick-picture-in-high-quality).
@@ -70,7 +71,7 @@ If you are an agent working inside this repository, start with [AGENTS.md](AGENT
    ```
 
    Without it quick mode answers `model_not_ready`; `standard` and `high` work.
-   **Updating from an earlier version? This is the only new file you need.**
+   **Updating from an earlier version? This is the only new model file you need.**
 
    `~/Models/ImageStudio/` is the default location (a historical folder name).
    Override it with `MCP_IMAGEGEN_MODEL_DIR`, `MCP_IMAGEGEN_EDIT_MODEL_DIR` and
@@ -82,7 +83,18 @@ If you are an agent working inside this repository, start with [AGENTS.md](AGENT
    or changed. The Qwen Image weights and the add-on have their own license: read the
    model cards before using the pictures.
 
-5. Register the server in your MCP client, for example:
+5. For `add_text`: Playwright with its own Chromium, and Apple Vision, which finds the people in
+   the picture so that the words do not hide them:
+
+   ```bash
+   .venv/bin/python -m pip install playwright==1.60.0 pyobjc-core==12.1 pyobjc-framework-Cocoa==12.1 \
+       pyobjc-framework-CoreML==12.1 pyobjc-framework-Quartz==12.1 pyobjc-framework-Vision==12.1
+   .venv/bin/python -m playwright install chromium
+   ```
+
+   **Updating from an earlier version? Run this step too.** The other tools work without it.
+
+6. Register the server in your MCP client, for example:
 
    ```json
    {
@@ -244,11 +256,60 @@ tokens is off (+4.4 GiB at 768 px, +8 GiB at 1024 px) and the CFG negative embed
 An earlier version encoded the source in 256 px tiles instead. That saved memory too, but the encoder looks at the whole picture:
 the tiled latents were 71 % off the real ones (512 px tiles 42 %; picture in and out of the VAE 36.7 dB against 44.3 dB).
 
+### `add_text`
+
+Writes words over a picture: one just made here, a picture the user sent, or any PNG/JPEG/WebP on disk. No model and no
+network: a ready HTML template is laid out by Playwright's own Chromium (about a second) and saved as a new PNG. The caller
+picks a template and fills in the words; the original is never changed. The image model misspells Thai, so Thai words on a
+picture always come from here (the MCP tools send a prompt with Thai letters back with that advice).
+
+```json
+{
+  "image_path": "/absolute/path/to/picture.png",
+  "template": "poster",
+  "title": "เทศกาลโคมไฟริมน้ำ",
+  "detail": "เสาร์ที่ 16 มกราคม 2570\nท่าน้ำบ้านเหนือ"
+}
+```
+
+| template | for | fields besides `title` | `position` (first = own) |
+|---|---|---|---|
+| `cover` | cover of an article, book, podcast, post | `subtitle`, `label` | bottom, top |
+| `thumbnail` | video thumbnail, very large words | `subtitle` | left, right, bottom |
+| `poster` | event, announcement | `subtitle`, `label`, `detail` | top |
+| `quote` | quotation | `detail` (who) | center |
+| `promo` | offer: price badge and contact bar | `subtitle`, `label` (the badge), `detail` | left, right |
+| `list` | title and 2-6 points in a panel | `points`, `detail` | left, right |
+| `caption` | text band below the picture, which stays whole | `subtitle`, `label`, `detail` | bottom |
+| `greeting` | card with a thin frame | `subtitle`, `detail` | bottom, top, center |
+| `meme` | outlined words at both edges | `subtitle` | top |
+
+- **Look first.** The one who chooses the template and the place should see the picture; the tool texts tell the agent so.
+- **Place.** Without `position` the server takes the side where the words hide the least of the faces, people, animals and main
+  objects that Apple Vision finds, and makes the column narrower when that helps. If a person is still covered, the result says so in `note`.
+- **Words.** `\n` starts a new line and `*words*` take the accent colour (`color`: a name or `#RRGGBB`). Letters shrink until the
+  text fits. Text over the length of a field (title 40 letters, subtitle 70, a point 45 or 30 in Thai, …) or too small to read is sent back with
+  what there is room for, so that the agent says it in fewer words; `caption` has room for the most, about 160. A field the template does not show is refused, never dropped in silence.
+- **Left open.** When the user names no words, template or colour, the agent chooses them from the request and the picture.
+- **Size.** The picture's own; one with a short side under 1080 px is enlarged to that, so that the letters are sharp.
+- **Your own template:** put `name.html` into [`text_templates/`](text_templates/) (an `about` block, then the layout; copy one that is
+  there). Fonts: Kanit, Sarabun, Trirong and Itim, under the SIL Open Font License (texts beside the font files).
+
+```bash
+./imagegen text picture.png cover "แสงสุดท้ายที่ปลายแหลม" --subtitle "เรื่องเล่าจากคนเฝ้าประภาคาร" -o cover.png
+./imagegen text --help        # every template with its fields
+```
+
+**Web UI** (`ImageGen_UI.command`): "✍️ เขียนข้อความบนภาพ" below a picture (or the button of the gallery for a picture from the Mac)
+opens a panel where the user chooses template, words, place and colour; a preview follows the typing in about a second, and only
+"บันทึก" stores a picture. The lengths are advice there, not a limit. The words are kept beside the picture (`work/records/`), so
+"แก้ข้อความ" opens them again over the picture below, also for pictures an agent made. Endpoints: `GET /api/text/templates`,
+`POST /api/text` (`preview: true` stores nothing).
+
 ### Reference mode: `generate_image` with `reference_image`
 
 Makes a NEW picture that keeps the person (or subject) of ONE reference picture: "the same woman at a
-cafe", "this character as a knight". It is the optional `reference_image` field of `generate_image`
-(the project keeps exactly two tools):
+cafe", "this character as a knight". It is the optional `reference_image` field of `generate_image`:
 
 ```json
 {
@@ -318,6 +379,9 @@ You can invoke the same runtime directly from the terminal via `./imagegen` (wra
 # Reference mode (ONE reference image)
 ./imagegen generate "The same woman standing on a beach at sunset." -r ./portrait.png -a 9:16
 
+# Write words over a picture (templates and fields: ./imagegen text --help)
+./imagegen text ./photo.png cover "The last light" --subtitle "A story from the cape" -o ./cover.png
+
 # Edit an existing image
 ./imagegen edit ./photo.png "Change the shirt to red. Keep everything else unchanged." -o ./edited.png
 ```
@@ -349,7 +413,7 @@ The normal suite uses mocked workers and skips the live model test:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m py_compile server.py image_runtime.py worker.py step_preview.py
+.venv/bin/python -m py_compile server.py image_runtime.py text_overlay.py worker.py step_preview.py
 ```
 
 Opt into the real MCP stdio smoke (one real image, also checks that
@@ -371,4 +435,4 @@ safety net.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The Qwen Image weights are not part of this repository and have their own license (see the model card).
+MIT — see [LICENSE](LICENSE). The fonts in `text_templates/fonts/` are under the SIL Open Font License (their texts are beside them). The Qwen Image weights are not part of this repository and have their own license (see the model card).

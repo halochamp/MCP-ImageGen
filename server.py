@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 
 import image_runtime
+import text_overlay
 
 
 PROMPT_GUIDE = (
@@ -27,7 +29,8 @@ PROMPT_GUIDE = (
     "Text that must appear in the picture works when you quote it exactly and say "
     "where it is written (e.g. a chalkboard sign that reads \"HAPPY BEAN COFFEE\"); "
     "a bare 'sign that says X' often adds extra gibberish lines. Thai text is not "
-    "verified. Choose aspect_ratio from 1:1 (default), 4:3, 16:9 or 9:16 only when "
+    "verified: for a title, caption, price, quote, greeting or any Thai words ON the picture, do not ask for them in the "
+    "prompt, make the picture with calm empty space where the words go, then call add_text with its output_path. Choose aspect_ratio from 1:1 (default), 4:3, 16:9 or 9:16 only when "
     "the request asks or implies it (wallpaper/banner -> 16:9, phone/portrait "
     "poster -> 9:16); leave it out for 1:1. Leave steps out "
     "(quick has its own; the other qualities use 25). The same prompt, aspect_ratio, steps and "
@@ -90,12 +93,43 @@ REFERENCE_GUIDE = (
     "change the reference picture itself (the clothes, remove an object) use edit_image instead."
 )
 
+def _thai_words_error(*prompts: object) -> dict[str, object] | None:
+    """The model misspells Thai, so an agent's prompt with Thai letters is sent back before half a minute is spent on it."""
+
+    if not any(isinstance(prompt, str) and re.search(r"[\u0e00-\u0e7f]", prompt) for prompt in prompts):
+        return None
+    return image_runtime._error(
+        "validation_error",
+        "The prompt has Thai letters. This model misspells Thai: write the prompt in English and without the Thai words "
+        "(leave calm empty space where they go), then call add_text to write them on the picture, spelled exactly.",
+    )
+
+
+TEXT_GUIDE = (
+    "Text guide: add_text writes words over ANY existing picture with a ready design: a picture made here (its output_path), "
+    "the file the user attached, or a file on this computer. Use it for a cover, poster, thumbnail, caption, quote, price, "
+    "greeting (Thai: ใส่ข้อความ, เขียนข้อความทับภาพ, ทำปก, ทำโปสเตอร์, ทำการ์ด). When the user wants a NEW picture with words: "
+    "generate_image first (no words in the prompt, calm empty space where they go), then add_text. LOOK at the picture before you call add_text: find the faces, the main subject and the calm empty space. Choose the template by what the user wants "
+    "and by where that space is, and position = the side with the space. Pick ONE template and give "
+    "only the fields it lists. When the user gives the exact words, use them, spelled exactly. When the user leaves the words, the "
+    "template or the colour open, decide yourself and do not ask back: write a short, catching text in the user's language from the "
+    "request and from what the picture shows; never invent dates, places, prices, names or contacts (leave that field out). "
+    "A long text is not pasted in and not cut into pieces: say its point in a few new words, as on a sign. Good lengths: title about 30 characters, subtitle and "
+    "detail about 60, label 15, a point 25. \\n starts a new line; *words* between asterisks get the accent colour. A place the user names goes "
+    "before your own choice; without position the server takes the side that hides the least. If the result has a note about "
+    "covered people, try the other position or template. color is the accent: "
+    + ", ".join(text_overlay.COLORS)
+    + ", or #RRGGBB; leave it out when the user names none. The original picture is never changed: to correct the "
+    "words call add_text again with the ORIGINAL picture, not with the result. Takes about a second.\nTemplates:\n"
+    + text_overlay.template_guide()
+)
+
 mcp = FastMCP(
     "MCP-imageGen",
     instructions=(
         "Local-only text-to-image generation and editing with Qwen Image 2.1 "
-        "(4-bit, low-RAM, about 7 GB). Use generate_image for a new picture and "
-        "edit_image to change an existing one; the server owns model and output "
+        "(4-bit, low-RAM, about 7 GB). Use generate_image for a new picture, "
+        "edit_image to change an existing one and add_text to write words over one; the server owns model and output "
         "paths. After a successful call, call the send_file tool with the returned "
         "output_path so the user receives the image in the chat. "
         + PROMPT_GUIDE
@@ -105,6 +139,8 @@ mcp = FastMCP(
         + EDIT_GUIDE
         + " "
         + REFERENCE_GUIDE
+        + " "
+        + TEXT_GUIDE
     ),
 )
 
@@ -129,7 +165,7 @@ mcp = FastMCP(
 )
 async def generate_image(
     prompt: str | None = None,
-    aspect_ratio: str = image_runtime.DEFAULT_ASPECT_RATIO,
+    aspect_ratio: str | None = None,
     steps: int = image_runtime.DEFAULT_STEPS,
     seed: int | None = None,
     count: int = image_runtime.DEFAULT_COUNT,
@@ -190,9 +226,11 @@ async def generate_image(
             f"{label}\n{image_runtime.FILE_READY_PREFIX}{result['output_path']}",
         )
 
+    if (refused := _thai_words_error(prompt, *(prompts or []))) is not None:
+        return refused
     return await image_runtime.generate_image(
         prompt,
-        aspect_ratio=aspect_ratio,
+        aspect_ratio=aspect_ratio or image_runtime.shape_in_prompt(prompt, *(prompts or [])),
         steps=steps,
         seed=seed,
         count=count,
@@ -236,6 +274,8 @@ async def edit_image(
             except Exception:
                 pass
 
+    if (refused := _thai_words_error(prompt)) is not None:
+        return refused
     return await image_runtime.edit_image(
         prompt,
         image_path,
@@ -243,6 +283,42 @@ async def edit_image(
         seed=seed,
         quality=quality,
         progress=report,
+    )
+
+
+@mcp.tool(
+    description=(
+        "Write text over an existing picture with a ready template and return a new PNG (about a second, no model). The "
+        "result carries output_path and a next_action to follow. " + TEXT_GUIDE
+    )
+)
+async def add_text(
+    image_path: str,
+    template: Literal[tuple(text_overlay.TEMPLATES)],  # type: ignore[valid-type]
+    title: str,
+    subtitle: str | None = None,
+    label: str | None = None,
+    detail: str | None = None,
+    points: list[str] | None = None,
+    position: str | None = None,
+    color: str | None = None,
+    ctx: Context = None,  # type: ignore[assignment]
+) -> dict[str, object]:
+    """Write `title` and the other fields of `template` over the picture at `image_path`.
+
+    The picture is read-only: the result is a new file under the server's output directory. A field the template does not
+    list is refused. The letters shrink until the text fits; text that is far too long is refused.
+    """
+
+    async def report(progress: float, message: str) -> None:
+        if ctx is not None:
+            try:
+                await ctx.report_progress(progress, 100, message)
+            except Exception:
+                pass
+
+    return await text_overlay.add_text(
+        image_path, template, title, subtitle, label, detail, points, position, color, progress=report,
     )
 
 

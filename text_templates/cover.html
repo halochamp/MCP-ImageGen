@@ -1,0 +1,38 @@
+<script type="application/json" id="about">
+{
+ "order": 1,
+ "use": "Cover of an article, book, podcast or post: a large title over a soft dark shade. The one to take when nothing else fits.",
+ "fields": {
+  "title": "the headline",
+  "subtitle": "one line below it",
+  "label": "a short tag above it, such as a topic or an episode number"
+ },
+ "positions": [
+  "bottom",
+  "top"
+ ],
+ "color": "yellow",
+ "th": {
+  "name": "ปก",
+  "use": "ปกบทความ หนังสือ พอดแคสต์ หรือโพสต์",
+  "fields": {
+   "title": "หัวเรื่อง",
+   "subtitle": "บรรทัดรอง",
+   "label": "ป้ายเล็กด้านบน เช่น หมวด หรือตอนที่"
+  }
+ }
+}
+</script>
+<style>
+.over{background:linear-gradient(to top,rgba(0,0,0,.88) 0,rgba(0,0,0,.62) 32%,rgba(0,0,0,0) 68%)}
+.zone{position:absolute;left:6vmin;right:6vmin;bottom:6vmin;height:52%;display:flex;align-items:flex-end}
+.zone>div{width:100%}
+[data-position=top] .over{background:linear-gradient(to bottom,rgba(0,0,0,.88) 0,rgba(0,0,0,.62) 32%,rgba(0,0,0,0) 68%)}
+[data-position=top] .zone{bottom:auto;top:6vmin;align-items:flex-start}
+.label{display:inline-block;background:var(--accent);color:var(--on-accent);font-weight:600;font-size:calc(var(--s)*3.4vmin);padding:.25em .8em;border-radius:.35em;margin-bottom:.7em}
+.title{font-weight:800;font-size:calc(var(--s)*9.5vmin);line-height:1.24;text-shadow:0 .03em .18em rgba(0,0,0,.5)}
+.subtitle{font-size:calc(var(--s)*4.3vmin);line-height:1.4;margin-top:.45em;color:#f1f1f1}
+</style>
+<main><img class="picture" src="{{picture}}" alt=""><div class="over"><div class="zone" data-fit="1.3"><div>
+<div data-if="label"><span class="label" data-field="label"></span></div><div class="title" data-field="title"></div><div class="subtitle" data-field="subtitle"></div>
+</div></div></div></main>

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import secrets
 import stat
 import sys
@@ -37,6 +38,12 @@ PREVIEW_READY_PREFIX = "preview-ready: "
 SEND_FILES_HINT = (
     "REQUIRED NEXT STEP: call the send_file tool now ONCE with paths={paths} so the "
     "user receives all {n} images in the chat, then mention the paths in your answer."
+)
+
+# After a new picture: the words the user wants on it come from add_text (text_overlay.py), never from the model.
+ADD_TEXT_HINT = (
+    " If the user asked for words on the picture: look at it first, then call add_text with image_path={path} "
+    "and send that result instead."
 )
 
 MODEL_ID = "Qwen-Image-2.1 (mflux 4-bit)"
@@ -229,6 +236,22 @@ def _steps_error(steps: object, quality: str) -> dict[str, object] | None:
     )
 
 
+_SHAPE_IN_PROMPT = re.compile(
+    r"(?<![\d:])(16:9|9:16|4:3|1:1)(?![\d:])[\s,-]*(?:\w+\s+)?(?:aspect|ratio|format|composition|frame|framing|orientation|portrait|landscape|poster)"
+    r"|(?:aspect ratio|ratio|format|vertical|portrait|horizontal|landscape|widescreen)[\s,:(]*(16:9|9:16|4:3|1:1)(?![\d:])",
+    re.IGNORECASE,
+)
+
+
+def shape_in_prompt(*prompts: object) -> str:
+    """The shape for a call that names none: the one its prompt asks for ("vertical 9:16 composition"), else the default.
+
+    The model draws in the shape of the call, never in the one the prompt describes (live 2026-12-27: a square "vertical" poster)."""
+
+    found = {first or second for prompt in prompts if isinstance(prompt, str) for first, second in _SHAPE_IN_PROMPT.findall(prompt)}
+    return found.pop() if len(found) == 1 else DEFAULT_ASPECT_RATIO
+
+
 def validate_request(
     prompt: object,
     aspect_ratio: object,
@@ -381,14 +404,20 @@ def write_record(output_path: Path, request: Mapping[str, object], *, described:
 
     `described` False (an edit): the prompt names a change, not the picture, so it is not kept."""
 
+    record = {key: request[key] for key in ("seed", "steps", "quality")}
+    if described:
+        record["prompt"] = request["prompt"]
+    store_record(output_path, record)
+
+
+def store_record(output_path: Path, record: Mapping[str, object]) -> None:
+    """Write the record of one picture and drop those of pictures that are gone."""
+
     if output_path.parent != Path(GENERATED_DIR).resolve():
         return
     try:
         records = _records_dir()
         records.mkdir(parents=True, exist_ok=True)
-        record = {key: request[key] for key in ("seed", "steps", "quality")}
-        if described:
-            record["prompt"] = request["prompt"]
         (records / f"{output_path.stem}.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
         for path in records.glob("*.json"):
             if not (output_path.parent / f"{path.stem}.png").exists():
@@ -723,7 +752,8 @@ async def _generate_one(
             "ok": True,
             "status": "completed",
             "output_path": str(output_path),
-            "next_action": SEND_FILE_HINT.format(path=output_path) + _continue_hint(request["quality"], "this path"),
+            "next_action": SEND_FILE_HINT.format(path=output_path) + ADD_TEXT_HINT.format(path=output_path)
+            + _continue_hint(request["quality"], "this path"),
             "prompt": request["prompt"],
             "mime_type": "image/png",
             "aspect_ratio": request["aspect_ratio"],
@@ -1074,6 +1104,43 @@ def cleanup_input_files(directory: Path | None = None, *, now: float | None = No
     return removed
 
 
+def open_picture(image_path: str) -> tuple[Image.Image | None, dict[str, object] | None]:
+    """The user's picture as clean RGB pixels, or an error: upright (EXIF), alpha flattened on white, no metadata."""
+
+    try:
+        source = Path(image_path).expanduser()
+        if not source.is_absolute():
+            return None, _error("validation_error", "image_path must be an absolute path.")
+        source = source.resolve()
+        if source.suffix.lower() not in INPUT_EXTENSIONS:
+            return None, _error("validation_error", "image_path must be a PNG, JPEG or WebP file.")
+        if not source.is_file():
+            return None, _error("validation_error", "image_path does not point to an existing file.")
+        if source.stat().st_size > MAX_INPUT_BYTES:
+            return None, _error("validation_error", "the picture is larger than 25 MB.")
+        with Image.open(source) as probe:
+            if probe.width * probe.height > MAX_INPUT_PIXELS:
+                return None, _error("validation_error", "the picture has more than 50 megapixels.")
+            probe.verify()
+        with Image.open(source) as opened:
+            image = ImageOps.exif_transpose(opened)
+            if image.mode in ("RGBA", "LA", "P"):
+                rgba = image.convert("RGBA")
+                flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                flat.paste(rgba, mask=rgba.getchannel("A"))
+                image = flat
+            else:
+                image = image.convert("RGB")
+        width, height = image.size
+        if min(width, height) < MIN_INPUT_SIDE:
+            return None, _error("validation_error", f"the picture is smaller than {MIN_INPUT_SIDE} px.")
+        if max(width, height) / min(width, height) > MAX_INPUT_ASPECT:
+            return None, _error("validation_error", "the picture's aspect ratio is more extreme than 4:1.")
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return None, _error("validation_error", "the picture could not be read as an image.")
+    return image, None
+
+
 def prepare_edit_source(
     image_path: str, directory: Path | None = None, resolution: int = EDIT_RESOLUTION,
     size_for: Callable[[float], tuple[int, int]] | None = None,
@@ -1086,46 +1153,17 @@ def prepare_edit_source(
     """
 
     target_dir = directory or INPUT_DIR
+    image, error = open_picture(image_path)
+    if image is None:
+        return None, None, error
+    ratio = image.width / image.height
     try:
-        source = Path(image_path).expanduser()
-        if not source.is_absolute():
-            return None, None, _error("validation_error", "image_path must be an absolute path.")
-        source = source.resolve()
-        if source.suffix.lower() not in INPUT_EXTENSIONS:
-            return None, None, _error(
-                "validation_error", "image_path must be a PNG, JPEG or WebP file."
-            )
-        if not source.is_file():
-            return None, None, _error("validation_error", "image_path does not point to an existing file.")
-        if source.stat().st_size > MAX_INPUT_BYTES:
-            return None, None, _error("validation_error", "the picture is larger than 25 MB.")
-        with Image.open(source) as probe:
-            if probe.width * probe.height > MAX_INPUT_PIXELS:
-                return None, None, _error("validation_error", "the picture has more than 50 megapixels.")
-            probe.verify()
-        with Image.open(source) as opened:
-            image = ImageOps.exif_transpose(opened)
-            if image.mode in ("RGBA", "LA", "P"):
-                rgba = image.convert("RGBA")
-                flat = Image.new("RGB", rgba.size, (255, 255, 255))
-                flat.paste(rgba, mask=rgba.getchannel("A"))
-                image = flat
-            else:
-                image = image.convert("RGB")
-            width, height = image.size
-            if min(width, height) < MIN_INPUT_SIDE:
-                return None, None, _error("validation_error", f"the picture is smaller than {MIN_INPUT_SIDE} px.")
-            ratio = width / height
-            if ratio > MAX_INPUT_ASPECT or ratio < 1 / MAX_INPUT_ASPECT:
-                return None, None, _error(
-                    "validation_error", "the picture's aspect ratio is more extreme than 4:1."
-                )
-            if size_for is not None:  # exactly this size: a hair is cropped, nothing is stretched
-                prepared_size = size_for(ratio)
-                resized = ImageOps.fit(image, prepared_size, Image.Resampling.LANCZOS)
-            else:
-                prepared_size = edit_dimensions(resolution, ratio)
-                resized = image.resize(prepared_size, Image.Resampling.LANCZOS)
+        if size_for is not None:  # exactly this size: a hair is cropped, nothing is stretched
+            prepared_size = size_for(ratio)
+            resized = ImageOps.fit(image, prepared_size, Image.Resampling.LANCZOS)
+        else:
+            prepared_size = edit_dimensions(resolution, ratio)
+            resized = image.resize(prepared_size, Image.Resampling.LANCZOS)
         target_dir.mkdir(parents=True, exist_ok=True)
         prepared = (target_dir / f"{uuid.uuid4().hex}.png").resolve()
         resized.save(prepared, format="PNG")
@@ -1158,6 +1196,11 @@ def _continue_request(
     record = read_record(picture.strip())
     if prompt is None or (isinstance(prompt, str) and not prompt.strip()):
         prompt = record.get("prompt")
+        if not prompt and record.get("text"):
+            return None, _error(
+                "validation_error",
+                f"this picture has words written on it. Continue the one below them, {record.get('original_path')}, then add_text again.",
+            )
         if not prompt:
             return None, _error(
                 "validation_error",

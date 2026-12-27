@@ -892,6 +892,39 @@
       background: var(--rose);
     }
 
+    /* Text on a picture */
+    .text-content { max-width: 1240px; grid-template-columns: minmax(0, 1fr) 420px; height: 92vh; }
+    .text-stage { flex-direction: column; gap: 10px; min-height: 260px; min-width: 0; }
+    .text-stage img { max-width: 100%; max-height: calc(92vh - 90px); object-fit: contain; border-radius: var(--radius-sm); transition: opacity 0.15s; }
+    .text-stage.busy img { opacity: 0.55; }
+    .text-note { min-height: 1.4em; font-size: 0.82rem; color: var(--text-muted); text-align: center; }
+    .text-note.warn { color: var(--amber); }
+    .text-form { gap: 14px; }
+    .text-form h3 { font-size: 1.05rem; padding-right: 40px; }
+    .text-label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px; }
+    .text-label .over { color: var(--amber); }
+    .text-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .text-choices.row { display: flex; flex-wrap: wrap; }
+    .text-choices .btn-action.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .text-use { font-size: 0.78rem; color: var(--text-subtle); margin-top: 6px; min-height: 2.4em; }
+    .text-form textarea {
+      width: 100%; background: var(--bg-input); border: 1px solid var(--border-subtle); color: var(--text-main);
+      border-radius: var(--radius-sm); padding: 8px 10px; font-family: var(--font-sans); font-size: 0.92rem; resize: vertical;
+    }
+    .text-form textarea:focus { outline: none; border-color: var(--border-focus); }
+    .text-swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--border-subtle); cursor: pointer; padding: 0; }
+    .text-swatch.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #textColors input { width: 34px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
+    .text-actions {
+      display: flex; flex-direction: column; gap: 8px; margin: auto -24px -24px; padding: 12px 24px 24px;
+      position: sticky; bottom: -24px; background: var(--bg-card);
+    }
+    #textFields { display: flex; flex-direction: column; gap: 12px; }
+    @media (max-width: 860px) {
+      .text-content { grid-template-columns: 1fr; height: auto; }
+      .text-stage img { max-height: 45vh; }
+    }
+
     /* Toast Notification */
     .toast {
       position: fixed;
@@ -1158,8 +1191,11 @@
             <button class="btn-action" onclick="copyActivePath()">
               📂 คัดลอก Path
             </button>
-            <button class="btn-action" onclick="reuseActiveSettings()">
+            <button class="btn-action" id="activeReuse" onclick="reuseActiveSettings()">
               🔄 ใช้ค่านี่ซ้ำ
+            </button>
+            <button class="btn-action" onclick="openTextEditor(activeImageData)">
+              ✍️ <span id="activeTextLabel">เขียนข้อความบนภาพ</span>
             </button>
             <button class="btn-action" onclick="useActiveAsReference()">
               🧑 ใช้เป็นภาพอ้างอิง
@@ -1176,6 +1212,7 @@
         <div class="gallery-title">
           <span>🖼️ คลังภาพในเครื่อง (Gallery Archive)</span>
           <span class="badge" id="gallerySummaryBadge">0 รายการ</span>
+          <button type="button" class="btn-action" onclick="document.getElementById('textFile').click()">✍️ เขียนข้อความบนภาพจากเครื่อง</button>
         </div>
 
         <div class="gallery-controls">
@@ -1260,8 +1297,11 @@
           <button class="btn-action" onclick="copyModalPath()">
             📂 คัดลอก Path ของไฟล์
           </button>
-          <button class="btn-action" onclick="reuseModalSettings()">
+          <button class="btn-action" id="modalReuse" onclick="reuseModalSettings()">
             🔄 นำค่าไปใส่ฟอร์ม
+          </button>
+          <button class="btn-action" onclick="const picture = modalImageData; closeModal(); openTextEditor(picture)">
+            ✍️ <span id="modalTextLabel">เขียนข้อความบนภาพ</span>
           </button>
           <button class="btn-action" onclick="useModalAsReference()">
             🧑 ใช้เป็นภาพอ้างอิง
@@ -1269,6 +1309,39 @@
           <button class="btn-action" onclick="deleteModalImage()" style="color: var(--rose);">
             🗑️ ลบรูปภาพนี้
           </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Text on a picture: the user chooses template, words, place and colour and sees the result at once -->
+  <div class="modal" id="textModal">
+    <div class="modal-content text-content">
+      <div class="modal-image-area text-stage" id="textStage">
+        <button type="button" class="modal-close-btn" onclick="closeTextEditor()" aria-label="ปิด">✕</button>
+        <img id="textPreview" alt="ตัวอย่างภาพพร้อมข้อความ" />
+        <div class="text-note" id="textNote" role="status"></div>
+      </div>
+      <div class="modal-info-area text-form">
+        <h3>✍️ เขียนข้อความบนภาพ</h3>
+        <div>
+          <div class="text-label"><span>แบบ</span></div>
+          <div class="text-choices" id="textTemplates"></div>
+          <div class="text-use" id="textUse"></div>
+        </div>
+        <div id="textFields"></div>
+        <div id="textPositionGroup">
+          <div class="text-label"><span>ตำแหน่ง</span></div>
+          <div class="text-choices row" id="textPositions"></div>
+        </div>
+        <div>
+          <div class="text-label"><span>สีเน้น — ใส่ *ดอกจัน* คร่อมคำที่อยากให้เป็นสีนี้</span></div>
+          <div class="text-choices row" id="textColors" style="align-items: center;"></div>
+        </div>
+        <div class="text-actions">
+          <button type="button" class="btn-generate" id="textSave" onclick="saveText()">บันทึกเป็นภาพใหม่</button>
+          <button type="button" class="btn-action" onclick="document.getElementById('textFile').click()">📁 ใช้ภาพอื่นจากเครื่อง</button>
+          <input type="file" id="textFile" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="onTextFile(event)" />
         </div>
       </div>
     </div>
@@ -1347,6 +1420,17 @@
       document.getElementById("referenceFile").value = "";
     }
 
+    async function uploadPicture(file) {
+      const response = await fetch("/api/reference", {
+        method: "POST",
+        headers: { "X-File-Name": encodeURIComponent(file.name) },
+        body: file
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) throw new Error(data.error || `Server error: ${response.status}`);
+      return data;
+    }
+
     async function onReferenceFile(event) {
       const input = event.target;
       const file = input.files && input.files[0];
@@ -1354,13 +1438,7 @@
       if (input.files.length > 1) { showAlert("ภาพอ้างอิงรับได้ภาพเดียวเท่านั้น", true); input.value = ""; return; }
       hideAlert();
       try {
-        const response = await fetch("/api/reference", {
-          method: "POST",
-          headers: { "X-File-Name": encodeURIComponent(file.name) },
-          body: file
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || !data.ok) throw new Error(data.error || `Server error: ${response.status}`);
+        const data = await uploadPicture(file);
         if (reference && reference.kind === "upload" && reference.url.startsWith("blob:")) URL.revokeObjectURL(reference.url);
         setReference({ kind: "upload", id: data.reference_id, url: URL.createObjectURL(file) });
       } catch (err) {
@@ -1438,7 +1516,9 @@
 
       // Keyboard listener for modal
       window.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeModal();
+        if (e.key !== "Escape") return;
+        if (textModal.classList.contains("show")) closeTextEditor();
+        else closeModal();
       });
     });
 
@@ -1578,6 +1658,8 @@
       }
     }
 
+    const escapeHtml = text => text.replace(/[&<>"']/g, sign => `&#${sign.charCodeAt(0)};`);
+
     function renderGallery() {
       const query = gallerySearch.value.trim().toLowerCase();
       let filtered = galleryImages.filter(img => {
@@ -1611,7 +1693,7 @@
         const activeClass = activeImageData && activeImageData.filename === item.filename ? "active" : "";
         const sizeKb = Math.round((item.size_bytes || 0) / 1024);
         const dateStr = item.created_at ? new Date(item.created_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-        const escapePrompt = (item.prompt || "").replace(/"/g, '&quot;');
+        const escapePrompt = escapeHtml(item.prompt || "");
 
         return `
           <div class="gallery-card ${activeClass}" onclick="selectGalleryCard('${item.filename}')">
@@ -1624,7 +1706,7 @@
             </div>
             <div class="gallery-card-body">
               <div class="gallery-card-prompt" title="${escapePrompt}">
-                ${item.prompt || 'ไม่มีคำอธิบายภาพ'}
+                ${escapePrompt || 'ไม่มีคำอธิบายภาพ'}
               </div>
               <div class="gallery-card-meta">
                 <span>${item.width}×${item.height}</span>
@@ -1663,6 +1745,8 @@
       previewMetaBox.style.display = "block";
       activeImgBadge.style.display = "inline-flex";
       document.getElementById("activeContinue").style.display = canContinue(data) ? "" : "none";
+      document.getElementById("activeReuse").style.display = data.text ? "none" : "";
+      document.getElementById("activeTextLabel").textContent = data.text_on ? "แก้ข้อความ" : "เขียนข้อความบนภาพ";
 
       activePrompt.textContent = data.prompt || "Unrecorded prompt";
       activePrompt.title = data.prompt || "";
@@ -1751,7 +1835,7 @@
     }
 
     // The same picture again, larger and finer: prompt, seed and shape are the picture's own.
-    const canContinue = data => !!data && data.quality !== "high";
+    const canContinue = data => !!data && !data.text && data.quality !== "high";
 
     async function continueInHighQuality(...pictures) {
       if (isGenerating || !pictures.every(canContinue)) return;
@@ -1938,6 +2022,219 @@
       showToast("โหลดค่าพารามิเตอร์แล้ว", "🔄");
     }
 
+    // Text on a picture. Every change draws a small preview on the server; only "บันทึก" stores a picture.
+    const POSITION_NAMES = { top: "บน", bottom: "ล่าง", left: "ซ้าย", right: "ขวา", center: "กลาง" };
+    const FIELD_ROWS = { title: 2, subtitle: 2, label: 1, detail: 2, points: 5 };
+    let textSetup = null;    // templates and colours, asked once
+    let textOn = null;       // the picture below the words: { reference_filename } or { reference_id }
+    let textChoice = null;   // { template, position, color, words: { field: text } }; words stay when the template changes
+    let textTimer = null;
+    let textTurn = 0;        // the newest request; an older answer is not shown
+
+    const textModal = document.getElementById("textModal");
+    const textPreview = document.getElementById("textPreview");
+    const textPictureUrl = on => on.reference_id ? `/api/reference/${on.reference_id}` : `/api/images/${on.reference_filename}`;
+    const textTemplate = () => textSetup.templates.find(item => item.id === textChoice.template);
+    // Thai vowels and tone marks above and below take no room on the line
+    const textLength = text => text.replace(/[\p{Mn}*]/gu, "").length;
+
+    async function openTextEditor(data) {
+      if (!data || !data.filename) return;
+      const words = { ...(data.text || {}) };
+      const canEdit = !!data.text_on && (await fetch(textPictureUrl(data.text_on), { method: data.text_on.reference_id ? "GET" : "HEAD" })).ok;
+      if (data.text_on && !canEdit) showToast("ไม่พบภาพต้นฉบับแล้ว จึงเขียนทับบนภาพนี้แทน", "ℹ️");
+      const { template, position, color, points, ...fields } = canEdit ? words : {};
+      await startTextEditor(canEdit ? data.text_on : { reference_filename: data.filename }, {
+        template: template || "cover", position: position || "", color: color || "",
+        words: { ...fields, points: (points || []).join("\n") }
+      });
+    }
+
+    async function startTextEditor(on, choice) {
+      try {
+        if (!textSetup) {
+          const response = await fetch("/api/text/templates");
+          if (!response.ok) throw new Error(`Server error: ${response.status}`);
+          textSetup = await response.json();
+        }
+      } catch (err) {
+        showAlert(`เปิดหน้าเขียนข้อความไม่ได้: ${err.message}`, true);
+        return;
+      }
+      textOn = on;
+      if (choice) textChoice = choice;
+      textPreview.src = textPictureUrl(on);
+      textModal.classList.add("show");
+      renderTextForm();
+      drawTextPreview(0);
+      const first = document.querySelector("#textFields textarea");
+      if (first) first.focus();
+    }
+
+    function closeTextEditor() {
+      clearTimeout(textTimer);
+      textTurn += 1;
+      textModal.classList.remove("show");
+    }
+
+    async function onTextFile(event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+      try {
+        const data = await uploadPicture(file);
+        await startTextEditor({ reference_id: data.reference_id }, textModal.classList.contains("show") ? null : { template: "cover", position: "", color: "", words: {} });
+      } catch (err) {
+        if (textModal.classList.contains("show")) setTextNote(`ใช้ภาพนี้ไม่ได้: ${err.message}`, true);
+        else showAlert(`ใช้ภาพนี้ไม่ได้: ${err.message}`, true);
+      }
+    }
+
+    function setTextNote(message, warn = false) {
+      const note = document.getElementById("textNote");
+      note.textContent = message;
+      note.classList.toggle("warn", warn);
+    }
+
+    function textButton(label, on, choose) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `btn-action${on ? " on" : ""}`;
+      button.setAttribute("aria-pressed", String(on));
+      button.textContent = label;
+      button.onclick = () => { choose(); renderTextForm(); drawTextPreview(0); };
+      return button;
+    }
+
+    function renderTextForm() {
+      const template = textTemplate();
+      if (!template.positions.includes(textChoice.position)) textChoice.position = "";
+      document.getElementById("textTemplates").replaceChildren(
+        ...textSetup.templates.map(item => textButton(item.name, item.id === template.id, () => { textChoice.template = item.id; }))
+      );
+      document.getElementById("textUse").textContent = template.use;
+      document.getElementById("textPositionGroup").style.display = template.positions.length > 1 ? "" : "none";
+      document.getElementById("textPositions").replaceChildren(
+        textButton("อัตโนมัติ (เลี่ยงใบหน้า)", !textChoice.position, () => { textChoice.position = ""; }),
+        ...template.positions.map(name => textButton(POSITION_NAMES[name] || name, textChoice.position === name, () => { textChoice.position = name; }))
+      );
+      renderTextColors(template);
+      document.getElementById("textFields").replaceChildren(...Object.entries(template.fields).map(([name, meaning]) => textField(template, name, meaning)));
+    }
+
+    function renderTextColors(template) {
+      const now = textChoice.color || template.color;
+      const swatches = Object.entries(textSetup.colors).map(([name, hex]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `text-swatch${now === name ? " on" : ""}`;
+        button.style.background = hex;
+        button.title = name;
+        button.setAttribute("aria-label", `สี ${name}`);
+        button.setAttribute("aria-pressed", String(now === name));
+        button.onclick = () => { textChoice.color = name; renderTextColors(template); drawTextPreview(0); };
+        return button;
+      });
+      const own = document.createElement("input");
+      own.type = "color";
+      own.title = "เลือกสีเอง";
+      own.setAttribute("aria-label", "เลือกสีเอง");
+      own.value = textSetup.colors[now] || now;
+      own.oninput = () => { textChoice.color = own.value; drawTextPreview(); };
+      document.getElementById("textColors").replaceChildren(...swatches, own);
+    }
+
+    function textField(template, name, meaning) {
+      const box = document.createElement("label");
+      const head = document.createElement("div");
+      const count = document.createElement("span");
+      const area = document.createElement("textarea");
+      head.className = "text-label";
+      head.append(meaning, count);
+      area.rows = FIELD_ROWS[name] || 1;
+      area.value = textChoice.words[name] || "";
+      const measure = () => {
+        const thai = name === "points" && /[\u0e00-\u0e7f]/.test(area.value);
+        const good = thai ? Math.min(30, template.good_length[name]) : template.good_length[name];
+        const longest = Math.max(0, ...(name === "points" ? area.value.split("\n") : [area.value]).map(textLength));
+        count.textContent = `${longest}/${good}`;
+        count.title = `อ่านง่ายที่สุดเมื่อไม่เกินราว ${good} ตัว`;
+        count.classList.toggle("over", longest > good);
+      };
+      area.oninput = () => { textChoice.words[name] = area.value; measure(); drawTextPreview(); };
+      measure();
+      box.append(head, area);
+      return box;
+    }
+
+    function textRequest(preview) {
+      const template = textTemplate();
+      const request = { ...textOn, template: template.id, position: textChoice.position || null, color: textChoice.color || null, preview };
+      for (const name of Object.keys(template.fields)) {
+        const words = (textChoice.words[name] || "").trim();
+        if (name === "points") request.points = words.split("\n").map(line => line.trim()).filter(Boolean);
+        else if (words) request[name] = words;
+      }
+      return request;
+    }
+
+    async function sendText(request) {
+      const response = await fetch("/api/text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) throw new Error(typeof data.error === "string" ? data.error : `Server error: ${response.status}`);
+      return data;
+    }
+
+    function drawTextPreview(wait = 450) {
+      clearTimeout(textTimer);
+      const turn = ++textTurn;
+      const ready = !!(textChoice.words.title || "").trim();
+      document.getElementById("textSave").disabled = !ready;
+      const stage = document.getElementById("textStage");
+      if (!ready) {
+        stage.classList.remove("busy");
+        textPreview.src = textPictureUrl(textOn);
+        setTextNote("พิมพ์ข้อความช่องแรก แล้วตัวอย่างจะขึ้นที่นี่");
+        return;
+      }
+      textTimer = setTimeout(async () => {
+        stage.classList.add("busy");
+        try {
+          const shown = await sendText(textRequest(true));
+          if (turn !== textTurn) return;
+          textPreview.src = shown.image;
+          const hints = [];
+          if (shown.small) hints.push("ตัวหนังสือเล็กลงเพื่อให้ใส่ได้ครบ ถ้าย่อข้อความจะอ่านง่ายขึ้น");
+          if (shown.covers_person) hints.push("ข้อความบังคนในภาพอยู่ ลองเปลี่ยนตำแหน่งหรือแบบ");
+          setTextNote(hints.join(" · ") || "ตัวอย่าง — ภาพต้นฉบับไม่ถูกแก้", hints.length > 0);
+        } catch (err) {
+          if (turn === textTurn) setTextNote(err.message, true);
+        }
+        if (turn === textTurn) stage.classList.remove("busy");
+      }, wait);
+    }
+
+    async function saveText() {
+      const button = document.getElementById("textSave");
+      button.disabled = true;
+      try {
+        const { image } = await sendText(textRequest(false));
+        addToGallery([image]);
+        setActiveImage(image);
+        renderGallery();
+        closeTextEditor();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        showToast("บันทึกภาพพร้อมข้อความแล้ว", "✍️");
+      } catch (err) {
+        setTextNote(err.message, true);
+      }
+      button.disabled = false;
+    }
+
     // Modal / Lightbox Functions
     function openModalByFilename(filename) {
       const found = galleryImages.find(x => x.filename === filename);
@@ -1955,6 +2252,8 @@
       modalDate.textContent = data.created_at ? new Date(data.created_at * 1000).toLocaleString() : "-";
       modalFilename.textContent = data.filename;
       document.getElementById("modalContinue").style.display = canContinue(data) ? "" : "none";
+      document.getElementById("modalReuse").style.display = data.text ? "none" : "";
+      document.getElementById("modalTextLabel").textContent = data.text_on ? "แก้ข้อความ" : "เขียนข้อความบนภาพ";
 
       imageModal.classList.add("show");
     }

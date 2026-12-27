@@ -1,0 +1,39 @@
+<script type="application/json" id="about">
+{
+ "order": 2,
+ "use": "Video thumbnail: very large outlined words that read at a small size. Best with 2-6 words.",
+ "fields": {
+  "title": "the hook, very short; put the key word between *asterisks* to colour it",
+  "subtitle": "a few words in a coloured box"
+ },
+ "positions": [
+  "left",
+  "right",
+  "bottom"
+ ],
+ "color": "yellow",
+ "th": {
+  "name": "ปกวิดีโอ",
+  "use": "ตัวหนังสือใหญ่มาก อ่านออกแม้ภาพเล็ก เหมาะกับ 2-6 คำ",
+  "fields": {
+   "title": "คำเด่น สั้นที่สุด",
+   "subtitle": "คำสั้น ๆ ในกล่องสี"
+  }
+ }
+}
+</script>
+<style>
+.over{background:linear-gradient(to right,rgba(0,0,0,.6),rgba(0,0,0,0) 72%)}
+.zone{position:absolute;left:5vmin;top:5vmin;bottom:5vmin;width:62%;display:flex;align-items:center}
+.zone>div{width:100%}
+[data-position=right] .over{background:linear-gradient(to left,rgba(0,0,0,.6),rgba(0,0,0,0) 72%)}
+[data-position=right] .zone{left:auto;right:5vmin;text-align:right}
+[data-position=bottom] .over{background:linear-gradient(to top,rgba(0,0,0,.7),rgba(0,0,0,0) 65%)}
+[data-position=bottom] .zone{top:auto;height:55%;right:5vmin;width:auto;align-items:flex-end;text-align:center}
+.title{font-weight:800;font-size:calc(var(--s)*15vmin);line-height:1.22;-webkit-text-stroke:calc(var(--s)*2.2vmin) #000;paint-order:stroke fill}
+.subtitle{display:inline-block;margin-top:.5em;background:var(--accent);color:var(--on-accent);font-weight:600;font-size:calc(var(--s)*6.2vmin);line-height:1.35;padding:.12em .6em;border-radius:.2em}
+@media (max-aspect-ratio:1/1){.zone{width:auto;right:5vmin}}
+</style>
+<main><img class="picture" src="{{picture}}" alt=""><div class="over"><div class="zone" data-fit="1.4"><div>
+<div class="title" data-field="title"></div><div data-if="subtitle"><span class="subtitle" data-field="subtitle"></span></div>
+</div></div></div></main>
