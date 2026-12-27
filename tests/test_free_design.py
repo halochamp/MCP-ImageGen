@@ -58,6 +58,10 @@ class FreeDesign(unittest.IsolatedAsyncioTestCase):
             ({"--main": "#fff", "--mai": "red"}, design.replace("--main:#111", "--main:#fff").replace("--mai : blue", "--mai:red")),
             ({"--main": "--main: #fff;"}, design.replace("--main:#111", "--main:#fff")),
             ({"--main": "--ink"}, design.replace("--main", "--ink")),
+            ({"--main:#111": "#fff", "--mai : blue": "red"}, design.replace("--main:#111", "--main:#fff").replace("--mai : blue", "--mai : red")),
+            ({"color:#2e8b57": "#123456"}, design.replace("color:#2e8b57", "color:#123456")),
+            ({"color:#2e8b57": "color:#123456"}, design.replace("color:#2e8b57", "color:#123456")),
+            ([{"find": "#2e8b57", "replace": "#123456"}, {"old": "165", "new": "170"}], design.replace("#2e8b57", "#123456").replace(" 165", " 170")),
         )
         with mock.patch.object(free_design, "_read_design", return_value={"design": design}):
             for changes, wanted in cases:

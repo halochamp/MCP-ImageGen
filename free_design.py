@@ -192,11 +192,37 @@ def _piece(old: str) -> str:
     return re.escape(old)
 
 
+_VALUE = re.compile(r"#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\([^)]*\)|-?[\d.]+(?:px|em|rem|%|deg|vh|vw)?")  # a colour or a size
+
+
+def _pairs(changes: object) -> object:
+    """[{"find": a, "replace": b}, ...] means {a: b, ...} (Qwen4, live 2026-12-27)."""
+
+    if not isinstance(changes, list):
+        return changes
+    pairs: dict[str, str] = {}
+    for item in changes:
+        if not isinstance(item, dict):
+            return None
+        for old, new in (("find", "replace"), ("old", "new"), ("from", "to")):
+            if set(item) == {old, new}:
+                item = {item[old]: item[new]}
+                break
+        pairs.update(item)
+    return pairs
+
+
 def _with_values_of_variables(html: str, changes: dict[str, str]) -> dict[str, str]:
     """{"--main": "#2e8b57"} means the VALUE of the variable (live 2026-12-27: the name was replaced, var(#2e8b57) drew no colour at all)."""
 
     wanted: dict[str, str] = {}
     for old, new in changes.items():
+        # {"--bg:#fdf6ec": "#eef5ec"}: only the new value was given, the name before it stays (live: every colour of the picture was lost)
+        named = re.fullmatch(r"\s*(--[\w-]+|[a-z][a-z-]*)(\s*:\s*)([^:]+)", old)
+        if named and ":" not in new and (named[1].startswith("--") or _VALUE.fullmatch(new.strip()) and _VALUE.fullmatch(named[3].strip().rstrip(";"))):
+            end = ";" if old.rstrip().endswith(";") else ""
+            wanted[old] = f"{named[1]}{named[2]}{new.strip().rstrip(';')}{end}"
+            continue
         name = old.strip().rstrip(":").strip()
         value = re.sub(rf"^{re.escape(name)}\s*:", "", new.strip()).strip().rstrip(";").strip()
         declared = re.findall(rf"(?<![\w-]){re.escape(name)}\s*:[^;}}]*", html) if re.fullmatch(r"--[\w-]+", name) else []
@@ -212,6 +238,7 @@ def _change(change_of: str, changes: object) -> tuple[dict[str, object] | None, 
     html = record.get("design")
     if not isinstance(html, str):
         return None, _error("validation_error", "change_of must be the output_path or draft of an earlier design_image call; for a new design give html.")
+    changes = _pairs(changes)
     if not isinstance(changes, dict) or not changes or not all(isinstance(new, str) for new in changes.values()):
         return None, _error("validation_error", 'with change_of give changes as find and replace pairs, for example {"#d4a574": "#2e8b57", "Old title": "New title"}.')
     changes = _with_values_of_variables(html, changes)

@@ -337,7 +337,7 @@ async def design_image(
     height: int | None = None,
     images: list[str] | None = None,
     change_of: str | None = None,
-    changes: dict[str, str] | None = None,
+    changes: dict[str, str] | list[dict[str, str]] | None = None,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> dict[str, object]:
     """Draw `html` on a canvas of width x height, or repeat the earlier design `change_of` with `changes`.
