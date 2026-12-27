@@ -46,12 +46,22 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
             aspect_ratio: str,
             steps: int,
             seed: int | None,
+            count: int,
+            prompts: object,
+            reference_image: object,
+            continue_from: object,
+            quality: str,
             progress: object,
+            on_image: object,
         ) -> dict[str, object]:
+            self.assertIsNone(reference_image)  # a plain text-to-image call carries no reference
+            self.assertIsNone(continue_from)
+            self.assertEqual(quality, "quick")
             self.assertEqual(
-                (prompt, aspect_ratio, steps, seed),
-                ("hello", "16:9", 25, 42),
+                (prompt, aspect_ratio, steps, seed, count, prompts),
+                ("hello", "16:9", 25, 42, 1, None),
             )
+            self.assertTrue(callable(on_image))  # a single picture is announced too
             await progress(5, "ตรวจคำขอ")  # type: ignore[misc]
             await progress(60, "กำลังสร้างภาพ 12/25")  # type: ignore[misc]
             await progress(100, "ภาพพร้อมแล้ว")  # type: ignore[misc]
@@ -86,6 +96,70 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
             result = await server.generate_image("hello", ctx=_Broken())  # type: ignore[arg-type]
         self.assertEqual(result, {"ok": True})
 
+    async def test_count_reaches_the_runtime_and_is_documented_for_the_agent(self) -> None:
+        runtime = AsyncMock(return_value={"ok": True})
+        with patch.object(server.image_runtime, "generate_image", new=runtime):
+            await server.generate_image("hello", count=5, ctx=_CapturingContext())  # type: ignore[arg-type]
+        self.assertEqual(runtime.await_args.kwargs["count"], 5)
+        with patch.object(server.image_runtime, "generate_image", new=runtime):
+            await server.generate_image(prompts=["a", "b"], ctx=_CapturingContext())  # type: ignore[arg-type]
+        self.assertEqual(runtime.await_args.kwargs["prompts"], ["a", "b"])
+        self.assertIsNone(runtime.await_args.args[0])  # no single prompt alongside prompts
+        tools = {tool.name: tool for tool in await server.mcp.list_tools()}
+        for text in (server.mcp.instructions, tools["generate_image"].description):
+            self.assertIn("count", text)
+            self.assertIn("prompts", text)
+            self.assertIn("1-5", text)
+        self.assertNotIn("count", tools["edit_image"].inputSchema["properties"])
+
+    async def test_each_finished_image_of_a_queue_is_announced_with_a_file_ready_line(self) -> None:
+        context = _CapturingContext()
+        paths = [f"/tmp/queue_{i}.png" for i in range(3)]
+
+        async def fake_runtime(prompt: object = None, *, on_image: object = None, **_: object) -> dict[str, object]:
+            for path in paths:
+                await on_image({"output_path": path})  # type: ignore[misc]
+            return {"ok": True}
+
+        with patch.object(server.image_runtime, "generate_image", new=AsyncMock(side_effect=fake_runtime)):
+            await server.generate_image(prompts=["a", "b", "c"], ctx=context)  # type: ignore[arg-type]
+        ready = [e for e in context.events if "file-ready: " in e[2]]
+        self.assertEqual(len(ready), 3)
+        for index, (event, path) in enumerate(zip(ready, paths), start=1):
+            self.assertEqual(event[2].split("\n"), [f"ภาพที่ {index}/3 เสร็จแล้ว", f"file-ready: {path}"])
+            self.assertAlmostEqual(event[0], index / 3 * 100)
+        values = [e[0] for e in context.events]
+        self.assertEqual(values, sorted(values))
+
+    async def test_a_single_image_is_announced_too_so_parallel_calls_deliver_one_by_one(self) -> None:
+        # An agent may issue several generate_image calls at once; they only return together, so
+        # each finished picture must be announced by its own call.
+        for kwargs in ({}, {"count": 1}, {"prompts": ["only one"]}):
+            context = _CapturingContext()
+
+            async def fake_runtime(prompt: object = None, *, on_image: object = None, **_: object) -> dict[str, object]:
+                await on_image({"output_path": "/tmp/solo.png"})  # type: ignore[misc]
+                return {"ok": True}
+
+            with patch.object(server.image_runtime, "generate_image", new=AsyncMock(side_effect=fake_runtime)):
+                await server.generate_image("x" if "prompts" not in kwargs else None, ctx=context, **kwargs)  # type: ignore[arg-type]
+            ready = [e for e in context.events if "file-ready: " in e[2]]
+            self.assertEqual(len(ready), 1, kwargs)
+            self.assertEqual(ready[0][2].split("\n"), ["ภาพเสร็จแล้ว", "file-ready: /tmp/solo.png"])
+            self.assertEqual(ready[0][0], 100.0)
+
+    async def test_count_variations_are_announced_with_their_position(self) -> None:
+        context = _CapturingContext()
+
+        async def fake_runtime(prompt: object = None, *, on_image: object = None, **_: object) -> dict[str, object]:
+            await on_image({"output_path": "/tmp/v1.png"})  # type: ignore[misc]
+            return {"ok": True}
+
+        with patch.object(server.image_runtime, "generate_image", new=AsyncMock(side_effect=fake_runtime)):
+            await server.generate_image("x", count=4, ctx=context)  # type: ignore[arg-type]
+        ready = [e for e in context.events if "file-ready: " in e[2]]
+        self.assertEqual(ready[0][2].split("\n")[0], "ภาพที่ 1/4 เสร็จแล้ว")
+
     async def test_edit_guidance_reaches_instructions_and_tool_description(self) -> None:
         tools = {tool.name: tool for tool in await server.mcp.list_tools()}
         description = tools["edit_image"].description
@@ -101,7 +175,8 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
         context = _CapturingContext()
         expected = {"ok": True, "status": "completed", "output_path": "/tmp/edited.png"}
 
-        async def fake_runtime(prompt: str, image_path: str, *, steps: int, seed: int | None, progress: object):
+        async def fake_runtime(prompt: str, image_path: str, *, steps: int, seed: int | None, quality: str, progress: object):
+            self.assertEqual(quality, "quick")
             self.assertEqual((prompt, image_path, steps, seed), ("Change the shirt to red.", "/tmp/in.png", 25, 7))
             await progress(60, "กำลังสร้างภาพ 12/25")  # type: ignore[misc]
             return expected
@@ -119,15 +194,45 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
         signature = inspect.signature(server.edit_image)
         self.assertEqual(signature.parameters["steps"].default, 25)
         self.assertEqual(signature.parameters["seed"].default, None)
-        self.assertEqual(set(signature.parameters), {"prompt", "image_path", "steps", "seed", "ctx"})
+        self.assertEqual(set(signature.parameters), {"prompt", "image_path", "steps", "seed", "quality", "ctx"})
 
     def test_public_defaults_are_fixed(self) -> None:
         signature = inspect.signature(server.generate_image)
         self.assertEqual(signature.parameters["aspect_ratio"].default, "1:1")
         self.assertEqual(signature.parameters["steps"].default, 25)
         self.assertEqual(signature.parameters["seed"].default, None)
-        for removed in ("width", "height", "count"):
+        self.assertEqual(signature.parameters["count"].default, 1)
+        for removed in ("width", "height"):
             self.assertNotIn(removed, signature.parameters)
+
+    async def test_reference_mode_is_one_optional_string_parameter_and_is_documented(self) -> None:
+        tools = {tool.name: tool for tool in await server.mcp.list_tools()}
+        schema = tools["generate_image"].inputSchema["properties"]["reference_image"]
+        self.assertEqual({branch.get("type") for branch in schema["anyOf"]}, {"string", "null"})  # ONE path, never a list
+        self.assertNotIn("reference_image", tools["generate_image"].inputSchema.get("required", []))
+        self.assertNotIn("reference_image", tools["edit_image"].inputSchema["properties"])
+        for text in (tools["generate_image"].description, server.mcp.instructions):
+            self.assertIn("reference_image", text)
+            self.assertIn("ONE picture", text)
+            self.assertIn("edit_image", text)  # the guide says when to edit instead
+
+    async def test_reference_image_reaches_the_runtime_and_is_announced_like_any_picture(self) -> None:
+        seen: dict[str, object] = {}
+
+        async def fake_runtime(prompt: object = None, *, reference_image: object = None, on_image: object = None, **kw: object):
+            seen.update(prompt=prompt, reference_image=reference_image, count=kw.get("count"), prompts=kw.get("prompts"))
+            result = {"ok": True, "status": "completed", "output_path": "/tmp/new.png", "mode": "reference"}
+            await on_image(result)  # type: ignore[misc]
+            return result
+
+        context = _CapturingContext()
+        with patch.object(server.image_runtime, "generate_image", new=AsyncMock(side_effect=fake_runtime)):
+            result = await server.generate_image(
+                "The same woman, now on a beach.", reference_image="/tmp/ref.png", ctx=context  # type: ignore[arg-type]
+            )
+        self.assertEqual(result["mode"], "reference")
+        self.assertEqual((seen["reference_image"], seen["count"], seen["prompts"]), ("/tmp/ref.png", 1, None))
+        self.assertTrue(any("file-ready: /tmp/new.png" in str(message) for _, _, message in context.events), context.events)
 
     def test_implementation_has_exactly_the_two_public_tools(self) -> None:
         tree = ast.parse((PROJECT_DIR / "server.py").read_text(encoding="utf-8"))

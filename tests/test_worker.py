@@ -72,6 +72,79 @@ class StageRunnerTests(unittest.TestCase):
         self.assertNotEqual(path.suffix, ".png")
 
 
+class ContinueTests(unittest.TestCase):
+    def test_mflux_starts_at_the_step_the_request_names(self) -> None:
+        try:
+            from mflux.models.common.config import ModelConfig
+            from mflux.models.common.config.config import Config
+        except ImportError:
+            self.skipTest("mflux is not installed")
+        for steps in (25, 30, 40):
+            for start in (1, 10, 14, 20):
+                config = Config(
+                    width=1328, height=1328, guidance=3.0, scheduler="linear", model_config=ModelConfig.qwen_image_21(),
+                    num_inference_steps=steps, image_path="/x.png", image_strength=(start + 0.5) / steps,
+                )
+                self.assertEqual(config.init_time_step, start)
+
+
+class SourceLatentsTests(unittest.TestCase):
+    def test_mflux_gets_the_latents_of_the_encode_stage_and_only_for_that_size(self) -> None:
+        try:
+            import mlx.core as mx
+        except ImportError:
+            self.skipTest("mlx is not installed")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            request = {"output": str(Path(temp_dir) / "a.png")}
+            latents = mx.random.normal((1, 64, 4, 6))
+            mx.save_safetensors(str(worker._source_latents_path(request)), {"latents": latents, "size": mx.array([64, 96])})
+            vae = type("Vae", (), {})()
+            worker._use_source_latents(vae, request)
+            for pixels in (mx.zeros((1, 3, 64, 96)), mx.zeros((1, 3, 1, 64, 96))):  # both layouts of mflux
+                self.assertTrue(mx.array_equal(vae.encode(pixels), latents).item())
+            with self.assertRaises(RuntimeError):  # mflux cutting it into tiles must never pass unnoticed
+                vae.encode(mx.zeros((1, 3, 1, 32, 32)))
+
+
+class QuickModeTests(unittest.TestCase):
+    """The parts of quick mode that mflux could change under us; no weights are loaded."""
+
+    def test_without_the_fields_nothing_changes(self) -> None:
+        self.assertEqual(worker._lora_arguments({}), {})
+        self.assertEqual(worker._fast_schedule({}), "linear")
+
+    def test_the_schedule_is_the_trained_nodes_with_the_shift_and_without_the_terminal(self) -> None:
+        try:
+            from mflux.models.common.config import ModelConfig
+            from mflux.models.common.config.config import Config
+        except ImportError:
+            self.skipTest("mflux is not installed")
+        import math
+
+        name = worker._fast_schedule({"sigma_nodes": [1.0, 0.75, 0.5, 0.25]})
+        config = Config(
+            width=1024, height=1024, guidance=1.0, scheduler=name, model_config=ModelConfig.qwen_image_21(), num_inference_steps=4
+        )
+        mu = 0.5 + (0.9 - 0.5) / (8192 - 256) * (4096 - 256)  # the model card's numbers
+        expected = [math.exp(mu) / (math.exp(mu) + 1 / node - 1) for node in (1.0, 0.75, 0.5, 0.25)] + [0.0]
+        for got, want in zip(config.scheduler.sigmas.tolist(), expected, strict=True):
+            self.assertAlmostEqual(got, want, places=4)
+
+    def test_the_lora_is_not_baked_and_its_original_names_are_known(self) -> None:
+        try:
+            from mflux.models.qwen21.weights.qwen21_lora_mapping import Qwen21LoRAMapping
+        except ImportError:
+            self.skipTest("mflux is not installed")
+        original = Qwen21LoRAMapping.__dict__["get_mapping"]
+        self.addCleanup(setattr, Qwen21LoRAMapping, "get_mapping", original)
+        arguments = worker._lora_arguments({"lora": "/x/lora.safetensors"})
+        self.assertEqual(arguments, {"lora_paths": ["/x/lora.safetensors"], "lora_scales": [1.0], "bake_lora": False})
+        targets = {target.model_path: target for target in Qwen21LoRAMapping.get_mapping()}
+        target = targets["transformer_blocks.{block}.attn.to_q"]
+        self.assertIn("transformer.transformer_blocks.{block}.attn.to_q.lora.up.weight", target.possible_up_patterns)
+        self.assertIn("transformer.transformer_blocks.{block}.attn.to_q.lora.down.weight", target.possible_down_patterns)
+
+
 class OrchestratorTests(unittest.TestCase):
     def _run(self, stage_results: list[object], output: Path) -> tuple[int, list[dict]]:
         calls: list[str] = []

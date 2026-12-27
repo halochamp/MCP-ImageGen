@@ -264,6 +264,14 @@
     }
 
     /* Dual input row */
+    .btn-continue { border-color: var(--accent); }
+
+    .quality-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.5rem;
+    }
+
     .grid-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -285,6 +293,46 @@
       font-family: inherit;
       font-size: 0.88rem;
       padding: 8px 12px;
+    }
+
+    .multi-toggle {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 0.82rem;
+      color: var(--text-muted, #94a3b8);
+      cursor: pointer;
+    }
+    .multi-toggle input { width: auto; margin: 0; }
+    #countInput:disabled, #stepsInput:disabled { opacity: 0.5; cursor: not-allowed; }
+    .multi-toggle input:disabled + span { opacity: 0.5; }
+    .ref-box { display: flex; gap: 12px; align-items: center; }
+    .ref-thumb {
+      width: 88px; height: 88px; flex: none; border-radius: var(--radius-sm);
+      border: 1px dashed var(--border-subtle); display: flex; align-items: center; justify-content: center;
+      text-align: center; font-size: 0.72rem; color: var(--text-muted, #94a3b8); overflow: hidden; padding: 4px;
+    }
+    .ref-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
+    .ref-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .ref-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .ref-hint { font-size: 0.8rem; color: var(--text-muted, #94a3b8); }
+
+    #countInput {
+      width: 100%;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 0.88rem;
+      padding: 8px 12px;
+    }
+
+    #countInput:focus {
+      outline: none;
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 2px var(--accent-glow);
     }
 
     input:focus {
@@ -897,6 +945,10 @@
               placeholder="พิมพ์คำอธิบายภาพที่ต้องการ เช่น: Editorial product photograph of a matte black coffee grinder on pale oak, soft side light, clean background, 45-degree view"
               required
             ></textarea>
+            <label class="multi-toggle" title="เขียนหนึ่งภาพต่อหนึ่งบรรทัด ทุกภาพใช้ขนาดและ steps เดียวกัน ต่อคิวสร้างทีละภาพ">
+              <input type="checkbox" id="multiPromptToggle" onchange="onMultiPromptToggle()" />
+              <span>หลาย prompt: 1 บรรทัด = 1 ภาพ (สูงสุด 5 ภาพ ขนาดเท่ากัน)</span>
+            </label>
 
             <!-- Prompt suggestion chips -->
             <div class="chips-container">
@@ -918,6 +970,16 @@
               <span class="chip" onclick="clearPrompt()" style="color: var(--rose);">
                 ✕ ล้างข้อความ
               </span>
+            </div>
+          </div>
+
+          <!-- Quality -->
+          <div class="form-group">
+            <div class="form-label"><span>คุณภาพ</span></div>
+            <div class="quality-row" role="group" aria-label="คุณภาพ">
+              <button type="button" class="btn-preset btn-quality active" data-quality="quick" onclick="setQuality('quick')">⚡ ด่วน<br><small>~30 วินาที</small></button>
+              <button type="button" class="btn-preset btn-quality" data-quality="standard" onclick="setQuality('standard')">ปกติ<br><small>~2.5 นาที</small></button>
+              <button type="button" class="btn-preset btn-quality" data-quality="high" onclick="setQuality('high')">💎 สูง<br><small>~5-6 นาที · ภาพใหญ่</small></button>
             </div>
           </div>
 
@@ -963,9 +1025,33 @@
             </div>
           </div>
 
-          <!-- One image per run -->
+          <!-- Reference picture (ONE; optional): a new picture of the same person/subject -->
+          <div class="form-group" id="referenceGroup">
+            <div class="form-label"><span>ภาพอ้างอิง (ไม่บังคับ · รับภาพเดียว)</span></div>
+            <input type="file" id="referenceFile" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="onReferenceFile(event)" />
+            <div class="ref-box">
+              <div class="ref-thumb" id="refThumb">ไม่มีภาพอ้างอิง</div>
+              <div class="ref-side">
+                <div class="ref-actions">
+                  <button type="button" class="btn-action" onclick="document.getElementById('referenceFile').click()">📎 เลือกไฟล์…</button>
+                  <button type="button" class="btn-action" id="refClear" onclick="clearReference()" disabled>✖ ล้าง</button>
+                  <button type="button" class="btn-action" id="refTemplate" onclick="applyReferenceTemplate()" disabled>✍️ แม่แบบพอมต์ &ldquo;คนเดิม&rdquo;</button>
+                </div>
+                <div class="ref-hint" id="refHint">สร้างภาพใหม่ที่ยังเป็นคนเดิม/ของเดิมจากภาพนี้ (ภาพเดียวเท่านั้น ลด RAM) </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Images per run (queued one after another) -->
           <div class="form-group">
-            <div class="form-label"><span>สร้างทีละ 1 ภาพ (ใช้เวลาประมาณ 3 นาที — ดูความคืบหน้าด้านล่าง)</span></div>
+            <div class="form-label"><span>จำนวนภาพ (ต่อคิวทีละภาพ)</span></div>
+            <select id="countInput" title="สร้างได้สูงสุด 5 ภาพต่อครั้ง แต่ละภาพใช้ seed ถัดกัน">
+              <option value="1" selected>1 ภาพ</option>
+              <option value="2">2 ภาพ (~6 นาที)</option>
+              <option value="3">3 ภาพ (~9 นาที)</option>
+              <option value="4">4 ภาพ (~12 นาที)</option>
+              <option value="5">5 ภาพ (~15 นาที)</option>
+            </select>
           </div>
 
           <!-- Submit Button -->
@@ -1012,6 +1098,7 @@
         <div id="candidateStrip" class="candidate-strip">
           <div class="candidate-head" id="candidateHead"></div>
           <div class="candidate-row" id="candidateRow"></div>
+          <button type="button" class="btn-action btn-continue" id="continueAll" style="margin-top: 0.75rem;" onclick="continueInHighQuality(...candidateImages)"></button>
         </div>
 
         <!-- Preview Metadata & Actions -->
@@ -1025,6 +1112,9 @@
           </div>
 
           <div class="preview-actions">
+            <button class="btn-action btn-continue" id="activeContinue" onclick="continueInHighQuality(activeImageData)">
+              💎 ทำภาพนี้ต่อเป็นคุณภาพสูง
+            </button>
             <button class="btn-action" onclick="openActiveInModal()">
               🔍 ขยายเต็มจอ
             </button>
@@ -1039,6 +1129,9 @@
             </button>
             <button class="btn-action" onclick="reuseActiveSettings()">
               🔄 ใช้ค่านี่ซ้ำ
+            </button>
+            <button class="btn-action" onclick="useActiveAsReference()">
+              🧑 ใช้เป็นภาพอ้างอิง
             </button>
           </div>
         </div>
@@ -1124,6 +1217,9 @@
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 8px; margin-top: auto;">
+          <button class="btn-action btn-continue" id="modalContinue" onclick="const picture = modalImageData; closeModal(); continueInHighQuality(picture)">
+            💎 ทำภาพนี้ต่อเป็นคุณภาพสูง
+          </button>
           <button class="btn-action" onclick="downloadModalImage()" style="background: var(--accent); color: #fff;">
             ⬇️ ดาวน์โหลด PNG
           </button>
@@ -1135,6 +1231,9 @@
           </button>
           <button class="btn-action" onclick="reuseModalSettings()">
             🔄 นำค่าไปใส่ฟอร์ม
+          </button>
+          <button class="btn-action" onclick="useModalAsReference()">
+            🧑 ใช้เป็นภาพอ้างอิง
           </button>
           <button class="btn-action" onclick="deleteModalImage()" style="color: var(--rose);">
             🗑️ ลบรูปภาพนี้
@@ -1155,6 +1254,7 @@
     let galleryImages = [];
     let activeImageData = null;
     let candidateImages = [];
+    let batchImages = [];
     let modalImageData = null;
     let isGenerating = false;
     let timerInterval = null;
@@ -1166,6 +1266,99 @@
     const widthInput = document.getElementById("widthInput");
     const heightInput = document.getElementById("heightInput");
     const seedInput = document.getElementById("seedInput");
+    const countInput = document.getElementById("countInput");
+    const multiPromptToggle = document.getElementById("multiPromptToggle");
+    let batchIsMultiPrompt = false;
+
+    // One line per prompt (blank lines ignored). Returns [] when the mode is off.
+    function readPromptLines() {
+      if (!multiPromptToggle.checked) return [];
+      return promptInput.value.split("\n").map(l => l.trim()).filter(Boolean);
+    }
+
+    function onMultiPromptToggle() {
+      countInput.disabled = multiPromptToggle.checked || reference !== null;
+      if (multiPromptToggle.checked) countInput.value = "1";
+    }
+
+    // ── Reference picture (ONE): null | {kind:"upload", id, url} | {kind:"gallery", filename, url} ──────────────
+    let reference = null;
+    const REFERENCE_PROMPT_TEMPLATE =
+      "The same person as in the reference image, now <describe the new scene, pose and clothes>. " +
+      "Keep the face, hair, skin tone and age identical. Photorealistic photograph.";
+
+    function setReference(next) {
+      reference = next;
+      const thumb = document.getElementById("refThumb");
+      thumb.replaceChildren();
+      if (next) {
+        const img = document.createElement("img");
+        img.src = next.url;
+        img.alt = "ภาพอ้างอิง";
+        thumb.appendChild(img);
+      } else {
+        thumb.textContent = "ไม่มีภาพอ้างอิง";
+      }
+      document.getElementById("refClear").disabled = !next;
+      document.getElementById("refTemplate").disabled = !next;
+      // Reference mode renders ONE picture per run (RAM and time): no count, no multi-prompt.
+      multiPromptToggle.disabled = !!next;
+      if (next) { multiPromptToggle.checked = false; countInput.value = "1"; }
+      countInput.disabled = !!next || multiPromptToggle.checked;
+      document.getElementById("refHint").textContent = next
+        ? "โหมดภาพอ้างอิง: ได้ภาพเดียวต่อครั้ง ขนาดตามอัตราส่วนและคุณภาพที่เลือก เขียนพอมต์เป็นภาพใหม่ แล้วบอกให้คงใบหน้าเดิม"
+        : "สร้างภาพใหม่ที่ยังเป็นคนเดิม/ของเดิมจากภาพนี้ (ภาพเดียวเท่านั้น ลด RAM)";
+    }
+
+    function clearReference() {
+      if (reference && reference.kind === "upload" && reference.url.startsWith("blob:")) URL.revokeObjectURL(reference.url);
+      setReference(null);
+      document.getElementById("referenceFile").value = "";
+    }
+
+    async function onReferenceFile(event) {
+      const input = event.target;
+      const file = input.files && input.files[0];
+      if (!file) return;
+      if (input.files.length > 1) { showAlert("ภาพอ้างอิงรับได้ภาพเดียวเท่านั้น", true); input.value = ""; return; }
+      hideAlert();
+      try {
+        const response = await fetch("/api/reference", {
+          method: "POST",
+          headers: { "X-File-Name": encodeURIComponent(file.name) },
+          body: file
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.ok) throw new Error(data.error || `Server error: ${response.status}`);
+        if (reference && reference.kind === "upload" && reference.url.startsWith("blob:")) URL.revokeObjectURL(reference.url);
+        setReference({ kind: "upload", id: data.reference_id, url: URL.createObjectURL(file) });
+      } catch (err) {
+        input.value = "";
+        showAlert(`ใช้ภาพนี้เป็นภาพอ้างอิงไม่ได้: ${err.message}`, true);
+      }
+    }
+
+    function useAsReferenceFromGallery(data) {
+      if (!data || !data.filename) return;
+      setReference({ kind: "gallery", filename: data.filename, url: `/api/images/${data.filename}` });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      showToast("ตั้งเป็นภาพอ้างอิงแล้ว", "🧑");
+    }
+
+    function useActiveAsReference() { useAsReferenceFromGallery(activeImageData); }
+
+    function useModalAsReference() {
+      if (!modalImageData) return;
+      useAsReferenceFromGallery(modalImageData);
+      closeModal();
+    }
+
+    function applyReferenceTemplate() {
+      if (promptInput.value.trim() && !confirm("แทนที่พอมต์ที่พิมพ์ไว้ด้วยแม่แบบ?")) return;
+      promptInput.value = REFERENCE_PROMPT_TEMPLATE;
+      updateCharCounter();
+      promptInput.focus();
+    }
     const ratioInput = document.getElementById("ratioInput");
     const stepsInput = document.getElementById("stepsInput");
     const btnGenerate = document.getElementById("btnGenerate");
@@ -1206,6 +1399,7 @@
 
     // Initialize
     window.addEventListener("DOMContentLoaded", async () => {
+      setQuality(quality);
       promptInput.addEventListener("input", updateCharCounter);
       updateCharCounter();
       await checkStatus();
@@ -1245,16 +1439,43 @@
       ratioInput.value = ratio;
       widthInput.value = w;
       heightInput.value = h;
-      document.querySelectorAll(".btn-preset").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".btn-preset:not(.btn-quality)").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
-      document.getElementById("currentDimText").textContent = `${w} × ${h} px (${ratio})`;
+      showDims();
+    }
+
+    const HIGH_RATIO_DIMS = { "1:1": [1328, 1328], "4:3": [1472, 1104], "16:9": [1664, 928], "9:16": [928, 1664] };
+    const CONTINUE_SECONDS = 105;
+    const SECONDS_PER_IMAGE = { quick: 30, standard: 150, high: 330 };
+    let quality = "quick";
+
+    function showDims() {
+      const table = quality === "high" ? HIGH_RATIO_DIMS : RATIO_DIMS;
+      document.querySelectorAll(".btn-preset:not(.btn-quality)").forEach((button, i) => {
+        button.querySelector("small").textContent = Object.values(table)[i].join("×");
+      });
+      const [w, h] = table[ratioInput.value];
+      document.getElementById("currentDimText").textContent = `${w} × ${h} px (${ratioInput.value})`;
+    }
+
+    function setQuality(next) {
+      quality = SECONDS_PER_IMAGE[next] ? next : "quick";
+      document.querySelectorAll(".btn-quality").forEach(b => b.classList.toggle("active", b.dataset.quality === quality));
+      stepsInput.disabled = quality === "quick";  // quick mode has its own fixed steps
+      for (const option of countInput.options) {
+        const n = parseInt(option.value, 10), seconds = n * SECONDS_PER_IMAGE[quality];
+        option.textContent = `${n} ภาพ (~${seconds < 60 ? `${seconds} วินาที` : `${Math.round(seconds / 30) / 2} นาที`})`;
+      }
+      showDims();
     }
 
     const RATIO_DIMS = { "1:1": [1024, 1024], "4:3": [1152, 864], "16:9": [1280, 720], "9:16": [720, 1280] };
 
     function ratioForDims(w, h) {
-      for (const [ratio, dims] of Object.entries(RATIO_DIMS)) {
-        if (dims[0] === w && dims[1] === h) return ratio;
+      for (const table of [RATIO_DIMS, HIGH_RATIO_DIMS]) {
+        for (const [ratio, dims] of Object.entries(table)) {
+          if (dims[0] === w && dims[1] === h) return ratio;
+        }
       }
       return "1:1";
     }
@@ -1408,6 +1629,7 @@
       activeImage.src = `/api/images/${data.filename}?t=${data.created_at || Date.now()}`;
       previewMetaBox.style.display = "block";
       activeImgBadge.style.display = "inline-flex";
+      document.getElementById("activeContinue").style.display = canContinue(data) ? "" : "none";
 
       activePrompt.textContent = data.prompt || "Unrecorded prompt";
       activePrompt.title = data.prompt || "";
@@ -1426,15 +1648,25 @@
         row.innerHTML = "";
         return;
       }
-      document.getElementById("candidateHead").textContent =
-        `เลือกภาพที่ชอบ (${images.length} ตัวเลือก, ใช้เวลาทั้งชุด ${wallSeconds ? wallSeconds.toFixed(1) : "-"} วินาที) — ทุกภาพถูกเก็บไว้ในแกลเลอรีด้วย`;
+      document.getElementById("candidateHead").textContent = batchIsMultiPrompt
+        ? (wallSeconds
+          ? `ภาพจาก ${images.length} prompt (ใช้เวลาทั้งชุด ${Number(wallSeconds).toFixed(1)} วินาที) — คลิกดูแต่ละภาพ ทุกภาพถูกเก็บไว้ในแกลเลอรีด้วย`
+          : `เสร็จแล้ว ${images.length} ภาพ — กำลังสร้างภาพถัดไป (ภาพที่เสร็จถูกเก็บไว้ในแกลเลอรีแล้ว)`)
+        : wallSeconds
+          ? `เลือกภาพที่ชอบ (${images.length} ตัวเลือก, ใช้เวลาทั้งชุด ${Number(wallSeconds).toFixed(1)} วินาที) — ทุกภาพถูกเก็บไว้ในแกลเลอรีด้วย`
+          : `เสร็จแล้ว ${images.length} ภาพ — กำลังสร้างภาพถัดไป (ภาพที่เสร็จถูกเก็บไว้ในแกลเลอรีแล้ว)`;
+      const all = document.getElementById("continueAll");
+      all.style.display = wallSeconds && images.every(canContinue) ? "" : "none";
+      all.textContent = `💎 ทำต่อทั้ง ${images.length} ภาพเป็นคุณภาพสูง (~${Math.ceil(images.length * CONTINUE_SECONDS / 60)} นาที)`;
       row.innerHTML = "";
       images.forEach((img, i) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "candidate-btn" + (activeImageData && activeImageData.filename === img.filename ? " selected" : "");
         btn.dataset.filename = img.filename;
-        btn.title = `ตัวเลือก ${i + 1} · seed ${img.seed}`;
+        btn.title = batchIsMultiPrompt
+          ? `ภาพที่ ${i + 1} · ${img.prompt || ""} · seed ${img.seed}`
+          : `ตัวเลือก ${i + 1} · seed ${img.seed}`;
         const pic = document.createElement("img");
         pic.src = `/api/images/${img.filename}?t=${img.created_at || Date.now()}`;
         pic.alt = `ตัวเลือก ${i + 1}`;
@@ -1465,9 +1697,42 @@
       }
 
       hideAlert();
+      const aspect_ratio = ratioInput.value || "1:1";
+      const steps = parseInt(stepsInput.value, 10) || 25;
+      const seedVal = seedInput.value.trim();
+      const seed = seedVal !== "" ? parseInt(seedVal, 10) : null;
+      const lines = readPromptLines();
+      if (multiPromptToggle.checked && lines.length > 5) {
+        showAlert(`ใส่ได้สูงสุด 5 prompt ต่อครั้ง (ตอนนี้ ${lines.length} บรรทัด)`, true);
+        return;
+      }
+      const multi = lines.length > 0 && !reference;
+      const count = reference ? 1 : multi ? lines.length : Math.min(5, Math.max(1, parseInt(countInput.value, 10) || 1));
+      batchIsMultiPrompt = multi;
+      await runGeneration(
+        multi ? { prompts: lines, aspect_ratio, steps, seed, quality }
+        : reference
+          ? { prompt, aspect_ratio, steps, seed, quality, count: 1,
+              ...(reference.kind === "upload" ? { reference_id: reference.id } : { reference_filename: reference.filename }) }
+          : { prompt, aspect_ratio, steps, seed, quality, count }, count);
+    }
+
+    // The same picture again, larger and finer: prompt, seed and shape are the picture's own.
+    const canContinue = data => !!data && data.quality !== "high";
+
+    async function continueInHighQuality(...pictures) {
+      if (isGenerating || !pictures.every(canContinue)) return;
+      hideAlert();
+      batchIsMultiPrompt = batchIsMultiPrompt && pictures.length > 1;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      await runGeneration({ continue_filenames: pictures.map(x => x.filename) }, pictures.length);
+    }
+
+    async function runGeneration(request, count) {
+      batchImages = [];
       isGenerating = true;
       btnGenerate.disabled = true;
-      btnGenerate.innerHTML = `<span>⏳ กำลังเจนรูปภาพ...</span>`;
+      btnGenerate.innerHTML = `<span>⏳ กำลังเจนรูปภาพ${count > 1 ? ` (${count} ภาพต่อคิว)` : ""}...</span>`;
       progressBox.style.display = "block";
       progressBar.style.width = "10%";
       progressMessage.textContent = "กำลังเชื่อมต่อ Local Engine...";
@@ -1478,17 +1743,12 @@
         progressTimer.textContent = `${elapsed}s`;
       }, 100);
 
-      const aspect_ratio = ratioInput.value || "1:1";
-      const steps = parseInt(stepsInput.value, 10) || 25;
-      const seedVal = seedInput.value.trim();
-      const seed = seedVal !== "" ? parseInt(seedVal, 10) : null;
-
       try {
         // Use SSE Stream endpoint for real-time progress
         const response = await fetch("/api/generate/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt, aspect_ratio, steps, seed })
+          body: JSON.stringify(request)
         });
 
         if (!response.ok) {
@@ -1533,28 +1793,46 @@
       }
     }
 
+    // Newest batch on top, keeping the images in the order they were made; never duplicates.
+    function addToGallery(batch) {
+      const names = new Set(batch.map(x => x.filename));
+      galleryImages = galleryImages.filter(x => !names.has(x.filename));
+      galleryImages.unshift(...batch);
+      galleryCountText.textContent = `${galleryImages.length} Images`;
+      gallerySummaryBadge.textContent = `${galleryImages.length} รายการ`;
+      renderGallery();
+    }
+
     function handleStreamEvent(event) {
       if (event.type === "progress") {
         progressBar.style.width = `${event.percent}%`;
         progressMessage.textContent = event.message;
+      } else if (event.type === "image") {
+        // One finished image of the queue: show it now, keep the queue running.
+        batchImages.push(event.image);
+        if (batchImages.length === 1) setActiveImage(event.image);
+        renderCandidates(batchImages, null);
+        addToGallery([event.image]);
+        showToast(`ภาพที่ ${event.index}/${event.count} เสร็จแล้ว`, "🖼️");
       } else if (event.type === "completed") {
         progressBar.style.width = `100%`;
-        progressMessage.textContent = "สร้างภาพสำเร็จเรียบร้อย!";
-
         const batch = (event.images && event.images.length) ? event.images : [event.image];
-        const imgData = batch[0];
-        setActiveImage(imgData);
-        renderCandidates(batch, imgData.wall_time_seconds);
-        showToast(batch.length > 1 ? `สร้าง ${batch.length} ภาพแล้ว เลือกภาพที่ชอบได้เลย` : "สร้างภาพสำเร็จแล้ว!", "✨");
-        showAlert(`เจนรูปภาพสำเร็จ ${batch.length} ภาพ! ใช้เวลาทั้งชุด ${imgData.wall_time_seconds ? imgData.wall_time_seconds.toFixed(2) : '-'} วินาที`, false);
-
-        // Add to top of gallery (first image on top) and re-render
-        const names = new Set(batch.map(x => x.filename));
-        galleryImages = galleryImages.filter(x => !names.has(x.filename));
-        galleryImages.unshift(...batch);
-        galleryCountText.textContent = `${galleryImages.length} Images`;
-        gallerySummaryBadge.textContent = `${galleryImages.length} รายการ`;
-        renderGallery();
+        const total = event.count_requested || batch.length;
+        const wall = (event.result && event.result.wall_time_seconds) || batch[0].wall_time_seconds;
+        batchImages = batch;
+        if (!activeImageData || !batch.some(x => x.filename === activeImageData.filename)) setActiveImage(batch[0]);
+        renderCandidates(batch, wall);
+        addToGallery(batch);
+        if (event.status === "partial") {
+          const why = (event.result && event.result.stopped_because && event.result.stopped_because.error) || "ไม่ทราบสาเหตุ";
+          progressMessage.textContent = `สร้างได้ ${batch.length} จาก ${total} ภาพ`;
+          showToast(`สร้างได้ ${batch.length} จาก ${total} ภาพ`, "⚠️");
+          showAlert(`คิวหยุดกลางทาง: สร้างได้ ${batch.length} จาก ${total} ภาพ (${why}) ภาพที่เสร็จแล้วถูกเก็บไว้ในแกลเลอรี`, true);
+        } else {
+          progressMessage.textContent = "สร้างภาพสำเร็จเรียบร้อย!";
+          showToast(batch.length > 1 ? `สร้าง ${batch.length} ภาพแล้ว เลือกภาพที่ชอบได้เลย` : "สร้างภาพสำเร็จแล้ว!", "✨");
+          showAlert(`เจนรูปภาพสำเร็จ ${batch.length} ภาพ! ใช้เวลาทั้งชุด ${wall ? Number(wall).toFixed(2) : '-'} วินาที`, false);
+        }
       } else if (event.type === "error") {
         const errMsg = event.error?.error || "เกิดข้อผิดพลาดในการประมวลผล";
         showAlert(`ข้อผิดพลาด: ${errMsg}`, true);
@@ -1597,9 +1875,10 @@
       updateCharCounter();
       const reuseRatio = ratioForDims(activeImageData.width, activeImageData.height);
       const reuseDims = RATIO_DIMS[reuseRatio];
-      const reuseBtn = Array.from(document.querySelectorAll(".btn-preset")).find(b => b.getAttribute("onclick").includes(`'${reuseRatio}'`));
+      const reuseBtn = Array.from(document.querySelectorAll(".btn-preset:not(.btn-quality)")).find(b => b.getAttribute("onclick").includes(`'${reuseRatio}'`));
       setRatio(reuseRatio, reuseDims[0], reuseDims[1], reuseBtn);
-      stepsInput.value = activeImageData.steps || 25;
+      setQuality(activeImageData.quality);
+      stepsInput.value = Math.max(25, activeImageData.steps || 25);
       if (activeImageData.seed !== null && activeImageData.seed !== undefined) {
         seedInput.value = activeImageData.seed;
       } else {
@@ -1625,6 +1904,7 @@
       modalSize.textContent = data.size_bytes ? `${Math.round(data.size_bytes / 1024)} KB` : "-";
       modalDate.textContent = data.created_at ? new Date(data.created_at * 1000).toLocaleString() : "-";
       modalFilename.textContent = data.filename;
+      document.getElementById("modalContinue").style.display = canContinue(data) ? "" : "none";
 
       imageModal.classList.add("show");
     }

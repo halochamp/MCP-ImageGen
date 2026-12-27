@@ -36,6 +36,7 @@ class UIServerTests(unittest.TestCase):
         self.patchers = [
             patch.object(ui_server, "GENERATED_DIR", self.generated_dir),
             patch.object(ui_server, "GALLERY_META_PATH", self.meta_path),
+            patch.object(ui_server, "REFERENCE_DIR", self.work_dir / "references"),
             patch.object(ui_server, "UI_DIR", self.ui_dir),
             patch.object(ui_server, "INDEX_HTML_PATH", self.index_html),
         ]
@@ -147,7 +148,7 @@ class UIServerTests(unittest.TestCase):
             )
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(mock_gen.await_args.kwargs["aspect_ratio"], "16:9")
-            self.assertNotIn("count", mock_gen.await_args.kwargs)
+            self.assertEqual(mock_gen.await_args.kwargs["count"], 1)
             data = resp.json()
             self.assertTrue(data["ok"])
             self.assertEqual(data["image"]["filename"], "gen_12345.png")
@@ -173,6 +174,31 @@ class UIServerTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(mock_gen.await_args.kwargs["aspect_ratio"], "1:1")
             self.assertEqual(mock_gen.await_args.kwargs["steps"], 25)
+
+    def test_generate_endpoint_passes_the_quality_and_rejects_others(self) -> None:
+        mock_gen = AsyncMock(return_value={"ok": False, "error_type": "worker_error", "error": "x"})
+        with patch.object(ui_server.image_runtime, "generate_image", new=mock_gen):
+            for body, expected in (({}, "quick"), ({"quality": "standard"}, "standard"), ({"quality": "high"}, "high")):
+                self.client.post("/api/generate", json={"prompt": "x", **body})
+                self.assertEqual(mock_gen.await_args.kwargs["quality"], expected)
+            mock_gen.reset_mock()
+            self.assertEqual(self.client.post("/api/generate", json={"prompt": "x", "quality": "best"}).status_code, 422)
+            mock_gen.assert_not_awaited()
+
+    def test_continue_takes_a_gallery_picture_only(self) -> None:
+        name = "c" * 32 + ".png"
+        Image.new("RGB", (64, 64)).save(ui_server.GENERATED_DIR / name)
+        mock_gen = AsyncMock(return_value={"ok": False, "error_type": "worker_error", "error": "x"})
+        with patch.object(ui_server.image_runtime, "generate_image", new=mock_gen):
+            self.client.post("/api/generate", json={"continue_filenames": [name, name]})
+            self.assertEqual(mock_gen.await_args.kwargs["continue_from"], [str((ui_server.GENERATED_DIR / name).resolve())] * 2)
+            self.assertIsNone(mock_gen.await_args.kwargs["prompt"])
+            mock_gen.reset_mock()
+            for bad in ("../x.png", "/etc/hosts", "missing.png", "a/b.png"):
+                for url in ("/api/generate", "/api/generate/stream"):
+                    self.assertEqual(self.client.post(url, json={"continue_filenames": [name, bad]}).status_code, 400, bad)
+            self.assertEqual(self.client.post("/api/generate", json={"continue_filenames": [name] * 6}).status_code, 422)
+            mock_gen.assert_not_awaited()
 
     def test_generate_endpoint_rejects_out_of_range_steps(self) -> None:
         for bad in (2, 24, 41):
@@ -207,6 +233,225 @@ class UIServerTests(unittest.TestCase):
             )
             self.assertEqual(resp.status_code, 503)
             self.assertFalse(resp.json()["ok"])
+
+    def _batch_side_effect(self, seeds: list[int], *, stop_with: dict | None = None):
+        """A fake runtime that renders len(seeds) images, handing each to on_image like the real queue."""
+        pngs = [self._create_sample_png(f"batch_{seed}.png", 1024, 1024) for seed in seeds]
+
+        async def fake(*_: object, on_image: object = None, **kwargs: object) -> dict[str, object]:
+            images = []
+            for seed, png in zip(seeds, pngs):
+                item = {
+                    "ok": True, "status": "completed", "output_path": str(png), "width": 1024,
+                    "height": 1024, "steps": 25, "seed": seed, "wall_time_seconds": 2.0, "max_rss_bytes": 7,
+                }
+                images.append(item)
+                await on_image(item)  # type: ignore[misc]
+            result: dict[str, object] = {
+                "ok": True, "status": "partial" if stop_with else "completed",
+                "count_requested": kwargs["count"], "count_completed": len(images),
+                "output_path": images[0]["output_path"], "images": images, "steps": 25, "seed": seeds[0],
+            }
+            if stop_with:
+                result["stopped_because"] = stop_with
+            return result
+
+        return fake
+
+    def _sse_events(self, resp) -> list[dict]:
+        return [json.loads(line[6:]) for line in resp.text.split("\n\n") if line.startswith("data: ")]
+
+    def test_count_must_be_one_to_five(self) -> None:
+        for bad in (0, 6, -1):
+            resp = self.client.post("/api/generate", json={"prompt": "x", "count": bad})
+            self.assertEqual(resp.status_code, 422, bad)
+        with patch.object(ui_server.image_runtime, "generate_image", new_callable=AsyncMock) as mock_gen:
+            mock_gen.return_value = {"ok": False, "error_type": "validation_error", "error": "x"}
+            self.client.post("/api/generate", json={"prompt": "x", "count": 5})
+        self.assertEqual(mock_gen.await_args.kwargs["count"], 5)
+
+    def test_stream_announces_each_image_as_it_finishes_then_completes(self) -> None:
+        fake = self._batch_side_effect([11, 12, 13])
+        with patch.object(ui_server.image_runtime, "generate_image", new=fake):
+            resp = self.client.post("/api/generate/stream", json={"prompt": "A teapot", "count": 3})
+        self.assertEqual(resp.status_code, 200)
+        events = [e for e in self._sse_events(resp) if e["type"] in ("image", "completed", "error")]
+        self.assertEqual([e["type"] for e in events], ["image", "image", "image", "completed"])
+        self.assertEqual([(e["index"], e["count"]) for e in events[:3]], [(1, 3), (2, 3), (3, 3)])
+        self.assertEqual([e["image"]["seed"] for e in events[:3]], [11, 12, 13])
+        done = events[3]
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual((done["count_requested"], done["count_completed"]), (3, 3))
+        self.assertEqual([i["seed"] for i in done["images"]], [11, 12, 13])
+        self.assertEqual(done["image"]["seed"], 11)
+        meta = ui_server._load_raw_gallery_meta()
+        self.assertEqual({"batch_11.png", "batch_12.png", "batch_13.png"} - set(meta), set())
+        self.assertTrue(all(meta[f"batch_{n}.png"]["prompt"] == "A teapot" for n in (11, 12, 13)))
+
+    def test_partial_batch_keeps_the_finished_images_and_says_so(self) -> None:
+        fake = self._batch_side_effect([21, 22], stop_with={"error_type": "worker_error", "error": "boom"})
+        with patch.object(ui_server.image_runtime, "generate_image", new=fake):
+            resp = self.client.post("/api/generate", json={"prompt": "x", "count": 4})
+        data = resp.json()
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(data["status"], "partial")
+        self.assertEqual(len(data["images"]), 2)
+        self.assertEqual(data["result"]["stopped_because"]["error"], "boom")
+
+    def test_images_the_callback_missed_are_still_recorded(self) -> None:
+        pngs = [self._create_sample_png(f"late_{n}.png", 1024, 1024) for n in (1, 2)]
+        images = [
+            {"output_path": str(p), "seed": n, "width": 1024, "height": 1024, "wall_time_seconds": 1.0, "max_rss_bytes": 1}
+            for n, p in enumerate(pngs, start=1)
+        ]
+        result = {"ok": True, "status": "completed", "output_path": images[0]["output_path"], "images": images, "steps": 25}
+        with patch.object(ui_server.image_runtime, "generate_image", new_callable=AsyncMock) as mock_gen:
+            mock_gen.return_value = result  # never calls on_image
+            data = self.client.post("/api/generate", json={"prompt": "x", "count": 2}).json()
+        self.assertEqual([i["filename"] for i in data["images"]], ["late_1.png", "late_2.png"])
+        self.assertEqual({"late_1.png", "late_2.png"} - set(ui_server._load_raw_gallery_meta()), set())
+
+    def test_prompts_mode_records_each_image_with_its_own_prompt(self) -> None:
+        texts = ["a red apple", "a blue boat", "a green door"]
+        pngs = [self._create_sample_png(f"p_{n}.png", 1024, 1024) for n in range(3)]
+
+        async def fake(*_: object, on_image: object = None, **kwargs: object) -> dict[str, object]:
+            assert kwargs["prompts"] == texts and kwargs.get("prompt") is None and kwargs["count"] == 1
+            images = []
+            for n, (text, png) in enumerate(zip(texts, pngs)):
+                item = {"ok": True, "status": "completed", "output_path": str(png), "prompt": text, "width": 1024,
+                        "height": 1024, "steps": 25, "seed": 10 + n, "wall_time_seconds": 2.0, "max_rss_bytes": 7}
+                images.append(item)
+                await on_image(item)  # type: ignore[misc]
+            return {"ok": True, "status": "completed", "count_requested": 3, "count_completed": 3,
+                    "output_path": images[0]["output_path"], "images": images, "steps": 25, "seed": 10}
+
+        with patch.object(ui_server.image_runtime, "generate_image", new=fake):
+            resp = self.client.post("/api/generate/stream", json={"prompts": texts})
+        events = [e for e in self._sse_events(resp) if e["type"] in ("image", "completed", "error")]
+        self.assertEqual([e["type"] for e in events], ["image", "image", "image", "completed"])
+        self.assertEqual([e["count"] for e in events[:3]], [3, 3, 3])  # the total is the number of prompts
+        self.assertEqual([e["image"]["prompt"] for e in events[:3]], texts)
+        self.assertEqual(events[3]["count_requested"], 3)
+        meta = ui_server._load_raw_gallery_meta()
+        self.assertEqual([meta[f"p_{n}.png"]["prompt"] for n in range(3)], texts)
+
+    def test_prompts_are_forwarded_and_a_prompt_is_not_required(self) -> None:
+        with patch.object(ui_server.image_runtime, "generate_image", new_callable=AsyncMock) as mock_gen:
+            mock_gen.return_value = {"ok": False, "error_type": "validation_error", "error": "x"}
+            resp = self.client.post("/api/generate", json={"prompts": ["one", "two"], "aspect_ratio": "16:9"})
+        self.assertEqual(resp.status_code, 400)  # not a 422: the request model accepts prompts alone
+        self.assertEqual(mock_gen.await_args.kwargs["prompts"], ["one", "two"])
+        self.assertIsNone(mock_gen.await_args.kwargs["prompt"])
+        self.assertEqual(mock_gen.await_args.kwargs["aspect_ratio"], "16:9")
+
+
+    # ── reference mode: ONE reference picture ──────────────────────────────────────────────────────────────
+
+    def _png_bytes(self, size=(640, 480)) -> bytes:
+        import io
+
+        buffer = io.BytesIO()
+        Image.new("RGB", size, color=(40, 50, 60)).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def _upload(self, name: str = "me.png", body: bytes | None = None):
+        return self.client.post("/api/reference", content=self._png_bytes() if body is None else body, headers={"x-file-name": name})
+
+    def test_a_reference_upload_is_stored_validated_and_served_back(self) -> None:
+        resp = self._upload()
+        self.assertEqual(resp.status_code, 200, resp.text)
+        reference_id = resp.json()["reference_id"]
+        self.assertRegex(reference_id, r"^[0-9a-f]{32}\.png$")
+        self.assertTrue((self.work_dir / "references" / reference_id).is_file())
+        served = self.client.get(f"/api/reference/{reference_id}")
+        self.assertEqual((served.status_code, served.headers["content-type"]), (200, "image/png"))
+        self.assertEqual(self.client.get("/api/reference/not-a-valid-id.png").status_code, 400)
+        self.assertEqual(self.client.get("/api/reference/" + "0" * 32 + ".png").status_code, 404)
+
+    def test_a_bad_reference_upload_is_refused_and_leaves_nothing_behind(self) -> None:
+        cases = [("me.gif", self._png_bytes()), ("me.png", b""), ("me.png", b"this is not a picture"), ("noext", self._png_bytes())]
+        for name, body in cases:
+            resp = self._upload(name, body)
+            self.assertEqual(resp.status_code, 400, (name, resp.text))
+            self.assertFalse(resp.json()["ok"])
+        directory = self.work_dir / "references"
+        self.assertEqual(list(directory.iterdir()) if directory.exists() else [], [])
+
+    def test_an_oversized_reference_upload_is_cut_off_at_the_input_cap(self) -> None:
+        with patch.object(ui_server.image_runtime, "MAX_INPUT_BYTES", 1000):
+            resp = self._upload(body=self._png_bytes((800, 800)))
+        self.assertEqual(resp.status_code, 413)
+        directory = self.work_dir / "references"
+        self.assertEqual(list(directory.iterdir()) if directory.exists() else [], [])   # nothing was left behind
+
+    def test_only_the_newest_few_reference_uploads_are_kept(self) -> None:
+        with patch.object(ui_server, "REFERENCE_KEEP", 3):
+            for index in range(5):
+                self.assertEqual(self._upload(f"p{index}.png").status_code, 200)
+        self.assertEqual(len(list((self.work_dir / "references").iterdir())), 3)
+
+    def _generate_with(self, **body):
+        sample = self._create_sample_png("ref_result.png", 1024, 576)
+        fake = {"ok": True, "status": "completed", "output_path": str(sample), "width": 1024, "height": 576,
+                "steps": 25, "seed": 1, "wall_time_seconds": 200.0, "max_rss_bytes": 9, "mode": "reference"}
+        with patch.object(ui_server.image_runtime, "generate_image", new_callable=AsyncMock) as mock_gen:
+            mock_gen.return_value = fake
+            resp = self.client.post("/api/generate", json={"prompt": "The same woman on a beach.", "aspect_ratio": "16:9", **body})
+        return resp, mock_gen
+
+    def test_an_uploaded_reference_reaches_the_runtime_as_one_absolute_path_and_is_tagged_in_the_gallery(self) -> None:
+        reference_id = self._upload().json()["reference_id"]
+        resp, mock_gen = self._generate_with(reference_id=reference_id)
+        self.assertEqual(resp.status_code, 200, resp.text)
+        path = mock_gen.await_args.kwargs["reference_image"]
+        self.assertEqual(path, str((self.work_dir / "references" / reference_id).resolve()))
+        self.assertEqual(mock_gen.await_args.kwargs["count"], 1)
+        self.assertEqual(ui_server._load_raw_gallery_meta()["ref_result.png"]["reference"], "upload")
+
+    def test_a_gallery_picture_can_be_the_reference(self) -> None:
+        self._create_sample_png("source_pic.png")
+        resp, mock_gen = self._generate_with(reference_filename="source_pic.png")
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertEqual(mock_gen.await_args.kwargs["reference_image"], str((self.generated_dir / "source_pic.png").resolve()))
+        self.assertEqual(ui_server._load_raw_gallery_meta()["ref_result.png"]["reference"], "source_pic.png")
+
+    def test_unusable_references_are_refused_before_the_runtime_runs(self) -> None:
+        reference_id = self._upload().json()["reference_id"]
+        self._create_sample_png("source_pic.png")
+        bad = [
+            {"reference_id": reference_id, "reference_filename": "source_pic.png"},          # two pictures
+            {"reference_id": reference_id, "count": 2},                                       # a queue
+            {"reference_id": reference_id, "prompts": ["a", "b"]},                            # a multi-prompt queue
+            {"reference_id": "../../etc/passwd"}, {"reference_id": "0" * 32 + ".png"},         # invalid / gone
+            {"reference_filename": "../ui_server.py"}, {"reference_filename": "nope.png"},    # traversal / gone
+            {"reference_filename": "a/b.png"},
+        ]
+        for body in bad:
+            resp, mock_gen = self._generate_with(**body)
+            self.assertEqual(resp.status_code, 400, (body, resp.text))
+            self.assertEqual(resp.json()["error_type"], "validation_error")
+            mock_gen.assert_not_awaited()
+
+    def test_the_stream_route_forwards_the_reference_too(self) -> None:
+        reference_id = self._upload().json()["reference_id"]
+        sample = self._create_sample_png("stream_result.png", 768, 768)
+        fake = {"ok": True, "status": "completed", "output_path": str(sample), "width": 768, "height": 768, "steps": 25,
+                "seed": 2, "wall_time_seconds": 1.0, "max_rss_bytes": 9}
+        with patch.object(ui_server.image_runtime, "generate_image", new_callable=AsyncMock) as mock_gen:
+            mock_gen.return_value = fake
+            resp = self.client.post("/api/generate/stream", json={"prompt": "x", "reference_id": reference_id})
+            self.assertEqual(resp.status_code, 200)
+        self.assertTrue(mock_gen.await_args.kwargs["reference_image"].endswith(reference_id))
+        bad = self.client.post("/api/generate/stream", json={"prompt": "x", "reference_id": reference_id, "count": 2})
+        self.assertEqual(bad.status_code, 400)
+
+    def test_the_page_offers_exactly_one_reference_picture_input(self) -> None:
+        html = (PROJECT_DIR / "ui" / "index.html").read_text(encoding="utf-8")
+        self.assertRegex(html, r'<input type="file" id="referenceFile" accept="image/png,image/jpeg,image/webp"')
+        self.assertNotRegex(html, r'id="referenceFile"[^>]*\bmultiple\b')   # never a multi-file picker
+        for needle in ("/api/reference", "useActiveAsReference", "useModalAsReference", "reference_filename", "reference_id"):
+            self.assertIn(needle, html)
 
 
 if __name__ == "__main__":

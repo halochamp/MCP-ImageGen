@@ -8,19 +8,20 @@ mflux, same images: mean abs diff ~1/255, no tile seams):
   they keep the 4 GiB encoder alive and it overlaps the 4 GiB transformer (7.7 GiB);
 * the VAE decodes in 256 px tiles instead of one untiled pass (19 GiB at 1024x1024);
 * the VAE decode runs in its OWN process. Freeing the transformer inside the process
-  that used it is not reliable: under memory pressure (cold page cache beside the 35B)
+  that used it is not reliable: under memory pressure (cold page cache beside a ~35 GB LLM)
   MLX kept ~2.4 GiB of its weights alive after every Python reference was gone, which
   put the decode at 7.3 GiB. A process exit returns that memory for certain.
 
 Run without arguments this file is a light orchestrator (it imports no MLX): it reads
 the JSON request on stdin, runs ``--denoise`` (or ``--edit`` when the request has
 ``"mode": "edit"``) and then ``--decode`` as child processes one after the other, and
-forwards their progress.
+forwards their progress. A request with a ``source`` picture (an edit, a reference, or a
+quick picture that is continued in high quality) runs ``--encode`` first.
 
-Editing (``--edit``) measured at 768x768 with CFG: footprint 6.7 GiB (1024x1024: 7.9 GiB;
-stock mflux 14.7 GiB) from three changes: the reference image is VAE-encoded in 256 px
-tiles (full: +3.5 GiB), the K/V cache of the reference tokens is off (+8 GiB at 1024x1024,
-+4.4 GiB at 768), and the same eval/own-process rules as generation apply. Progress goes out as JSON lines on
+Editing (``--edit``) measured at 768x768 with CFG: 6.8 GiB for the whole process tree (stock
+mflux 14.7 GiB) from three changes: the source picture goes through the VAE in one piece but in
+its own process, the K/V cache of the reference tokens is off (+8 GiB at 1024x1024, +4.4 GiB at
+768), and the same eval/own-process rules as generation apply. Progress goes out as JSON lines on
 stdout (``{"event": "progress", ...}``); the last line is the result object.
 """
 
@@ -44,11 +45,9 @@ DECODE_CACHE_LIMIT_BYTES = 256 * 2**20
 # After the text encoder is freed nothing but small tensors may remain before the
 # transformer loads (the weights are lazy, so only the encoder is resident at that point).
 RELEASED_ACTIVE_BYTES = 1.0 * 2**30
-# The edit stage keeps the 1 GiB VAE (it encoded the reference image) resident.
+# The edit stage holds the source picture's latents and the vision part too.
 EDIT_RELEASED_ACTIVE_BYTES = 2.0 * 2**30
 RELEASE_WAIT_SECONDS = 30.0
-ENCODE_TILE_PX = 256
-ENCODE_TILE_OVERLAP_PX = 64
 
 
 def _emit(payload: Mapping[str, object]) -> None:
@@ -87,6 +86,97 @@ def _wait_until_released(limit_bytes: float) -> None:
         time.sleep(0.1)
 
 
+# ------------------------------------------------- quick mode: distilled LoRA + its own schedule
+
+
+def _fast_schedule(request: Mapping[str, object]) -> str:
+    """Name of the mflux scheduler for this request.
+
+    A distilled LoRA only works on the sigma nodes it was trained with: the raw nodes get the model's resolution shift
+    but NOT its terminal rescale (that would wreck the last step). mflux ships such a class for one LoRA; here the nodes
+    come from the request."""
+
+    nodes = request.get("sigma_nodes")
+    if not nodes:
+        return "linear"
+    import mlx.core as mx
+    from mflux.models.qwen21.model import qwen21_scheduler
+
+    trained_nodes = tuple(float(node) for node in nodes)  # type: ignore[union-attr]
+
+    class FixedNodesScheduler(qwen21_scheduler.ViggleTurboScheduler):
+        SIGMA_NODES = trained_nodes
+
+        def step(self, noise, timestep, latents, **_kwargs):
+            # Few, large steps: add in float32, then cast back (as mflux does for its Turbo checkpoint).
+            dt = self._sigmas[timestep + 1] - self._sigmas[timestep]
+            return (latents.astype(mx.float32) + noise.astype(mx.float32) * dt).astype(latents.dtype)
+
+    # The edit pipeline accepts only the names "linear" and "viggle_turbo", so the class takes that name.
+    qwen21_scheduler.register_contrib(FixedNodesScheduler, "viggle_turbo")
+    return "viggle_turbo"
+
+
+def _lora_arguments(request: Mapping[str, object]) -> dict[str, object]:
+    """LoRA arguments of the model constructor. Never baked: 4-bit weights would round most of a small update away."""
+
+    if not request.get("lora"):
+        return {}
+    from mflux.models.qwen21.weights.qwen21_lora_mapping import Qwen21LoRAMapping
+
+    # mflux reads "lora_A"/"lora_B" names only; the original Lightning file says "lora.down"/"lora.up".
+    mapping = Qwen21LoRAMapping.get_mapping()
+    for target in mapping:
+        for patterns, theirs, ours in (
+            (target.possible_down_patterns, ".lora_A.weight", ".lora.down.weight"),
+            (target.possible_up_patterns, ".lora_B.weight", ".lora.up.weight"),
+        ):
+            patterns += [name.replace(theirs, ours) for name in patterns if name.endswith(theirs)]
+    Qwen21LoRAMapping.get_mapping = staticmethod(lambda: mapping)
+    return {"lora_paths": [str(request["lora"])], "lora_scales": [1.0], "bake_lora": False}
+
+
+def _source_latents_path(request: Mapping[str, object]) -> Path:
+    return Path(str(request["output"])).with_suffix(".source.safetensors")
+
+
+def _run_encode(request: Mapping[str, object]) -> dict[str, object]:
+    """The given picture through the VAE, in one piece and in its own process.
+
+    In 256 px tiles (an earlier version) the latents were 70 % off the real ones (512 px tiles: 42 %): the encoder looks at
+    the whole picture. Continued from such latents, eyes came out milky and skin rough."""
+
+    import mlx.core as mx
+    import numpy as np
+    from mflux.models.qwen21.variants.txt2img.qwen_image_21 import QwenImage21
+    from PIL import Image
+
+    mx.set_cache_limit(DECODE_CACHE_LIMIT_BYTES)
+    _progress("encoding")
+    model = QwenImage21(model_path=request.get("decode_snapshot") or request["snapshot"])  # only the VAE is ever evaluated
+    with Image.open(str(request["source"])) as picture:
+        pixels = mx.array(np.asarray(picture.convert("RGB")).astype(np.float32) / 127.5 - 1).transpose(2, 0, 1)[None]
+    latents = model.vae.encode(pixels)
+    mx.save_safetensors(str(_source_latents_path(request)), {"latents": latents, "size": mx.array(pixels.shape[-2:])})
+    return {"mlx_peak_bytes": int(mx.get_peak_memory())}
+
+
+def _use_source_latents(vae, request: Mapping[str, object]) -> None:
+    """Hand the latents of the encode stage to mflux when it asks for them."""
+
+    import mlx.core as mx
+
+    stored = mx.load(str(_source_latents_path(request)))
+    size = tuple(stored["size"].tolist())
+
+    def encode(pixels):
+        if tuple(pixels.shape[-2:]) != size:
+            raise RuntimeError(f"the picture was encoded at {size}, mflux asks for {tuple(pixels.shape[-2:])}")
+        return stored["latents"]
+
+    vae.encode = encode
+
+
 # ---------------------------------------------------------------- stage: denoise
 
 
@@ -97,11 +187,15 @@ class _StopBeforeDecode(Exception):
 def _run_denoise(request: Mapping[str, object]) -> dict[str, object]:
     import mlx.core as mx
     from mflux.callbacks.instances.memory_saver import MemorySaver
+    from mflux.models.common.vae.tiling_config import TilingConfig
     from mflux.models.qwen21.variants.txt2img import qwen_image_21
     from mflux.models.qwen21.variants.txt2img.qwen_image_21 import QwenImage21
 
     steps = int(request["steps"])
     latents_path = _latents_path(request)
+    # Continuing an earlier picture: it is enlarged, noised as far as step `start_step` and drawn on from there.
+    source = request.get("source")
+    start = int(request.get("start_step") or 0) if source else 0  # type: ignore[call-overload]
 
     def wait_until_released() -> None:
         _wait_until_released(RELEASED_ACTIVE_BYTES)
@@ -118,10 +212,10 @@ def _run_denoise(request: Mapping[str, object]) -> dict[str, object]:
     class Progress:
         def call_before_loop(self, seed, prompt, latents, config, **_kwargs) -> None:
             wait_until_released()  # the text encoder must be gone before the transformer loads
-            _progress("denoising", 0, steps)
+            _progress("denoising", 0, steps - start)
 
         def call_in_loop(self, t, seed, prompt, latents, config, time_steps, **_kwargs) -> None:
-            _progress("denoising", t + 1, steps)
+            _progress("denoising", t + 1 - start, steps - start)
 
     def save_latents_and_stop(vae, latent, tiling_config=None):
         mx.save_safetensors(str(latents_path), {"latents": latent})
@@ -130,7 +224,9 @@ def _run_denoise(request: Mapping[str, object]) -> dict[str, object]:
     qwen_image_21.VAEUtil.decode = staticmethod(save_latents_and_stop)  # decode runs in its own process
 
     _progress("loading")
-    model = LowMemoryQwenImage(model_path=request["snapshot"])
+    model = LowMemoryQwenImage(model_path=request["snapshot"], **_lora_arguments(request))
+    if source:
+        _use_source_latents(model.vae, request)
     model.callbacks.register(
         MemorySaver(
             model=model,
@@ -140,15 +236,21 @@ def _run_denoise(request: Mapping[str, object]) -> dict[str, object]:
         )
     )
     model.callbacks.register(Progress())
+    if source:  # MemorySaver makes mflux cut the picture into tiles again; the encode stage has done it in one piece
+        model.tiling_config = TilingConfig(vae_decode_tile_size=DECODE_TILE_PX, vae_encode_tiled=False)
     try:
         model.generate_image(
             seed=int(request["seed"]),
             prompt=request["prompt"],
-            negative_prompt=request["negative_prompt"],
+            negative_prompt=request.get("negative_prompt") or None,  # quick mode runs without CFG and without it
             width=int(request["width"]),
             height=int(request["height"]),
             guidance=float(request["guidance"]),
+            image_path=str(source) if source else None,
+            image_strength=(start + 0.5) / steps if source else None,  # mflux: first step = int(steps * strength)
             num_inference_steps=steps,
+            scheduler=_fast_schedule(request),
+            step_cache_ratio=float(request.get("step_cache_ratio") or 0) or None,
         )
     except _StopBeforeDecode:
         pass
@@ -164,7 +266,6 @@ def _run_edit(request: Mapping[str, object]) -> dict[str, object]:
     import mlx.core as mx
     from mflux.callbacks.instances.memory_saver import MemorySaver
     from mflux.models.common.vae.tiling_config import TilingConfig
-    from mflux.models.common.vae.vae_tiler import VAETiler
     from mflux.models.qwen21.variants.edit import qwen_image_21_edit
 
     steps = int(request["steps"])
@@ -194,25 +295,10 @@ def _run_edit(request: Mapping[str, object]) -> dict[str, object]:
     qwen_image_21_edit.VAEUtil.decode = staticmethod(save_latents_and_stop)  # decode runs in its own process
 
     _progress("loading")
-    model = LowMemoryQwenEdit(model_path=request["snapshot"])
+    model = LowMemoryQwenEdit(model_path=request["snapshot"], **_lora_arguments(request))
     model.tiling_config = TilingConfig(vae_decode_tile_size=DECODE_TILE_PX)
 
-    # mflux encodes the reference image with one untiled VAE pass (+3.5 GiB at 1024 px).
-    encode_fn = model.vae.encode
-
-    def encode_tiled(pixels):
-        result = VAETiler.encode_image_tiled(
-            image=pixels,
-            encode_fn=encode_fn,
-            latent_channels=getattr(model.vae, "latent_channels", 16),
-            tile_size=(ENCODE_TILE_PX, ENCODE_TILE_PX),
-            tile_overlap=(ENCODE_TILE_OVERLAP_PX, ENCODE_TILE_OVERLAP_PX),
-            spatial_scale=getattr(model.vae, "spatial_scale", 8),
-        )
-        mx.eval(result)
-        return result
-
-    model.vae.encode = encode_tiled
+    _use_source_latents(model.vae, request)
     model.callbacks.register(
         MemorySaver(
             model=model,
@@ -226,12 +312,15 @@ def _run_edit(request: Mapping[str, object]) -> dict[str, object]:
         model.generate_image(
             seed=int(request["seed"]),
             prompt=request["prompt"],
-            negative_prompt=request["negative_prompt"],
+            negative_prompt=request.get("negative_prompt") or None,  # quick mode runs without CFG and without it
             guidance=float(request["guidance"]),
             num_inference_steps=steps,
-            image_paths=[request["source"]],
+            scheduler=_fast_schedule(request),
+            image_paths=[request["source"]],  # exactly ONE reference picture, always (each more would add RAM)
             output_resolution=int(request["output_resolution"]),
-            use_kv_cache=False,  # the reference K/V cache costs +4.4 GiB at 768 px (+8 at 1024 px)
+            width=int(request["width"]) if request.get("width") else None,    # a reference-picture generation names its own
+            height=int(request["height"]) if request.get("height") else None,  # size; an edit leaves both to mflux
+            use_kv_cache=bool(request.get("kv_cache", False)),  # off: the reference K/V cache costs +4.4 GiB at 768 px (+8 at 1024 px); a reference-picture run may turn it on when measured under the ceiling
         )
     except _StopBeforeDecode:
         pass
@@ -274,7 +363,7 @@ def _stage_main(stage: str) -> int:
         request = json.load(sys.stdin)
         if not isinstance(request, dict):
             raise ValueError("worker request must be a JSON object")
-        runners = {"--denoise": _run_denoise, "--edit": _run_edit, "--decode": _run_decode}
+        runners = {"--encode": _run_encode, "--denoise": _run_denoise, "--edit": _run_edit, "--decode": _run_decode}
         extra = runners[stage](request)
         _emit(
             {
@@ -353,14 +442,15 @@ def _orchestrate() -> int:
         if not isinstance(request, dict):
             raise ValueError("worker request must be a JSON object")
         latents_path = _latents_path(request)
+        encode = _run_stage("--encode", request) if request.get("source") else {}
         denoise = _run_stage("--edit" if request.get("mode") == "edit" else "--denoise", request)
         decode = _run_stage("--decode", request)
         _emit(
             {
                 "ok": True,
                 "wall_time_seconds": time.perf_counter() - started,
-                "max_rss_bytes": max(int(denoise["max_rss_bytes"]), int(decode["max_rss_bytes"])),
-                "mlx_peak_bytes": max(int(denoise["mlx_peak_bytes"]), int(decode["mlx_peak_bytes"])),
+                "max_rss_bytes": max(int(stage.get("max_rss_bytes", 0)) for stage in (encode, denoise, decode)),
+                "mlx_peak_bytes": max(int(stage.get("mlx_peak_bytes", 0)) for stage in (encode, denoise, decode)),
             }
         )
         return 0
@@ -374,10 +464,11 @@ def _orchestrate() -> int:
     finally:
         if latents_path is not None:
             latents_path.unlink(missing_ok=True)
+            _source_latents_path(request).unlink(missing_ok=True)
 
 
 def main() -> int:
-    if len(sys.argv) > 1 and sys.argv[1] in ("--denoise", "--edit", "--decode"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("--encode", "--denoise", "--edit", "--decode"):
         return _stage_main(sys.argv[1])
     return _orchestrate()
 

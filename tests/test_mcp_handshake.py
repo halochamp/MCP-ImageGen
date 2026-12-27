@@ -35,19 +35,25 @@ class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 )
                 tools = {tool.name: tool for tool in result.tools}
                 edit_properties = tools["edit_image"].inputSchema["properties"]
-                self.assertEqual(set(edit_properties), {"prompt", "image_path", "steps", "seed"})
+                self.assertEqual(set(edit_properties), {"prompt", "image_path", "steps", "seed", "quality"})
                 self.assertEqual(edit_properties["steps"]["default"], 25)
                 for hidden in ("model", "snapshot", "output", "guidance", "negative_prompt", "mask", "strength"):
                     self.assertNotIn(hidden, edit_properties)
                 properties = tools["generate_image"].inputSchema["properties"]
                 self.assertEqual(
-                    set(properties), {"prompt", "aspect_ratio", "steps", "seed"}
+                    set(properties), {"prompt", "aspect_ratio", "steps", "seed", "count", "prompts", "reference_image", "continue_from", "quality"}
                 )
+                self.assertNotIn("prompt", tools["generate_image"].inputSchema.get("required", []))
+                self.assertIn("prompts", properties)
                 self.assertEqual(properties["aspect_ratio"]["default"], "1:1")
                 self.assertEqual(properties["steps"]["default"], 25)
+                self.assertEqual(properties["count"]["default"], 1)
+                for schema in (properties, edit_properties):
+                    self.assertEqual(schema["quality"]["default"], "quick")
+                    self.assertEqual(schema["quality"]["enum"], ["quick", "standard", "high"])
                 for hidden in (
                     "model", "snapshot", "output", "dtype", "tiled_decode",
-                    "scheduler", "guidance", "negative_prompt", "width", "height", "count",
+                    "scheduler", "guidance", "negative_prompt", "width", "height",
                 ):
                     self.assertNotIn(hidden, properties)
 
@@ -95,7 +101,7 @@ class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 await session.initialize()
                 result = await session.call_tool(
                     "generate_image",
-                    {"prompt": "a valid short prompt", "steps": 3},
+                    {"prompt": "a valid short prompt", "steps": 3, "quality": "standard"},
                     progress_callback=on_progress,
                 )
         self.assertFalse(result.isError)
@@ -143,7 +149,7 @@ class MCPHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 await session.initialize()
                 result = await session.call_tool(
                     "edit_image",
-                    {"prompt": "Change the shirt to red.", "image_path": "/nonexistent/picture.png", "steps": 3},
+                    {"prompt": "Change the shirt to red.", "image_path": "/nonexistent/picture.png", "steps": 3, "quality": "standard"},
                     progress_callback=on_progress,
                 )
         self.assertFalse(result.isError)

@@ -15,15 +15,17 @@ Read order:
 
 MCP-ImageGen is a local MCP stdio server for Apple Silicon that runs Qwen Image 2.1 (4-bit, mflux) in a low-RAM recipe.
 
-- Two tools: `generate_image` (new picture, one per call) and `edit_image` (change an existing picture by an English instruction).
-- Each call takes about 3 to 4 minutes and reports progress; only one job runs per machine at a time.
+- Two tools: `generate_image` (new pictures, one to five per call) and `edit_image` (change an existing picture by an English instruction).
+- Quality is `quick` unless you say otherwise (about half a minute); `standard` 2 to 4 minutes, `high` 5 to 7. Every call reports progress.
+- `continue_from` finishes a quick picture the user likes in high quality; `reference_image` makes a new picture of the same person.
 - Results carry `output_path` (an absolute PNG under `work/generated/`) and a `next_action` asking the caller to deliver the file.
-- Everything is local: no inner LLM, no remote API, no implicit download. Weights are converted once with `tools/convert_weights.py`.
+- Everything is local: no inner LLM, no remote API, no implicit download. Weights are converted once with `tools/convert_weights.py`; quick mode needs one 67 MB add-on file (README, Setup).
 
 ## Quick workflow when you only use the tools
 
 ```text
 generate_image(prompt="<English, 1-3 sentences>", aspect_ratio="1:1|4:3|16:9|9:16")
+generate_image(continue_from=["<path of a picture the user liked>"])
 edit_image(prompt="<only the change>. Keep everything else unchanged.", image_path="<absolute path>")
 ```
 

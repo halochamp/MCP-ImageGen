@@ -4,14 +4,19 @@ MCP-ImageGen is a small standalone MCP stdio server that generates and edits
 pictures **locally on Apple Silicon**. It has no inner LLM, no browser and no
 remote image API: the only model is Qwen Image 2.1 (4-bit, run with
 [mflux](https://github.com/filipstrand/mflux)) in a low-RAM recipe whose whole
-process tree stays around **5.8 GiB** for generation and **6.7 GiB** for editing,
-so it can run next to a large local LLM.
+process tree stays between **5.5 and 8 GiB** in every mode, so it can run next to
+a large local LLM.
 
 - Two MCP tools: `generate_image` (text to picture) and `edit_image` (change an
   existing picture by instruction).
-- One image per call, one job at a time per machine (host lock).
+- Three qualities: `quick` (the default, about half a minute), `standard` and `high`
+  (a larger, finer picture). A quick picture you like can be
+  [continued in high quality](#continue-a-quick-picture-in-high-quality).
+- Up to five pictures per call, and new pictures of the same person from one
+  [reference picture](#reference-mode-generate_image-with-reference_image).
 - Live progress through MCP progress notifications.
-- A small web UI (`ui_server.py`) for using it without an agent.
+- A small web UI (`ui_server.py`) and a [command line](#command-line) for using it
+  without an agent.
 
 For Thai operating guidance and the measurements, see [GUIDE_TH.md](GUIDE_TH.md).
 If you are an agent working inside this repository, start with [AGENTS.md](AGENTS.md).
@@ -22,7 +27,7 @@ If you are an agent working inside this repository, start with [AGENTS.md](AGENT
 - About 32 GB of free disk for the weights: the 10.5 GB download plus the converted
   generation copy (9.6 GB) and the converted edit copy (10.6 GB). Skip the edit copy
   if you only need `generate_image`.
-- Free RAM: 6 to 7 GiB while a job runs.
+- Free RAM: 6 to 8 GiB while a job runs.
 
 ## Setup
 
@@ -57,17 +62,27 @@ If you are an agent working inside this repository, start with [AGENTS.md](AGENT
    .venv/bin/python tools/convert_weights.py --edit   # ...-mflux-edit
    ```
 
+4. Get the add-on file of quick mode, which is the default quality (67 MB):
+
+   ```bash
+   .venv/bin/hf download lightx2v/Qwen-Image-2.1-Lightning pytorch_lora_weights.safetensors \
+       --local-dir ~/Models/ImageStudio/Qwen-Image-2.1-Lightning
+   ```
+
+   Without it quick mode answers `model_not_ready`; `standard` and `high` work.
+   **Updating from an earlier version? This is the only new file you need.**
+
    `~/Models/ImageStudio/` is the default location (a historical folder name).
-   Override it with `MCP_IMAGEGEN_MODEL_DIR` and `MCP_IMAGEGEN_EDIT_MODEL_DIR`, and
-   pass `--src` / `--dst-root` to the converter. Keep the downloaded folder: it is
+   Override it with `MCP_IMAGEGEN_MODEL_DIR`, `MCP_IMAGEGEN_EDIT_MODEL_DIR` and
+   `MCP_IMAGEGEN_QUICK_LORA` (the file itself), and pass `--src` / `--dst-root` to the converter. Keep the downloaded folder: it is
    the conversion source.
 
    The runtime never downloads anything. It pins the byte size of every weight
    file in `image_runtime.py` and answers `model_not_ready` when a file is missing
-   or changed. The Qwen Image weights have their own license: read the model card
-   before using the pictures.
+   or changed. The Qwen Image weights and the add-on have their own license: read the
+   model cards before using the pictures.
 
-4. Register the server in your MCP client, for example:
+5. Register the server in your MCP client, for example:
 
    ```json
    {
@@ -80,8 +95,9 @@ If you are an agent working inside this repository, start with [AGENTS.md](AGENT
    }
    ```
 
-   A call takes about 3 to 4 minutes, so raise the client's per-tool timeout well
-   above its default (a client that gives up after 60 seconds fails every call).
+   A quick picture takes about half a minute, a high one 5 to 7 minutes, and a call
+   can queue five of them. Raise the client's per-tool timeout well above its default
+   (3600 seconds covers every case).
 
 Start the stdio server by hand with `.venv/bin/python server.py`. Start the web UI
 with `./run_ui.sh` (port 7860) or by double-clicking `ImageGen_UI.command`.
@@ -90,13 +106,13 @@ with `./run_ui.sh` (port 7860) or by double-clicking `ImageGen_UI.command`.
 
 ### `generate_image`
 
-Renders ONE image per call:
+Renders one image per call by default, or a queue of up to five (`count` variations
+of one prompt, or `prompts`: one picture per prompt):
 
 ```json
 {
   "prompt": "A quiet mountain lake at sunrise",
   "aspect_ratio": "16:9",
-  "steps": 25,
   "seed": 42
 }
 ```
@@ -104,50 +120,198 @@ Renders ONE image per call:
 | field | values | default |
 |---|---|---|
 | `aspect_ratio` | `1:1` 1024×1024, `4:3` 1152×864, `16:9` 1280×720, `9:16` 720×1280 | `1:1` |
-| `steps` | 25–40 (fewer steps under-converge at CFG) | 25 |
+| `quality` | `quick` (about 30 s), `standard` (about 2.5 min), `high` (about 5.5 min, a larger picture); see [Quality modes](#quality-modes) | `quick` |
+| `steps` | 25–40 (fewer steps under-converge at CFG); quick mode has its own fixed 4 and does not look at this field | 25 |
 | `seed` | 0–2147483647, random when omitted | random |
+| `continue_from` | path of an earlier picture, or a list of 1–5: [finish them in high quality](#continue-a-quick-picture-in-high-quality) | – |
+| `count` | 1–5 variations of `prompt`, queued one after another; image *i* uses `seed + i` (wrapping), so they differ and the batch is reproducible | 1 |
+| `prompts` | 1–5 different prompt strings (use instead of `prompt`; cannot be combined with `count`): one picture per prompt, all with the same `aspect_ratio` and `steps`. A given `seed` becomes `seed + i`; without one each picture gets its own random seed | – |
 
-The server owns the model path, guidance (3.0), the negative prompt, the decode
-policy and the output path. Generated PNGs are written to `work/generated/`; the
-result returns the absolute `output_path` plus a `next_action`. That hint asks the
-caller to deliver the picture with a `send_file` tool: a client without such a tool
-can ignore it and use `output_path`.
+The server owns the model path, guidance (3.0), negative prompt, decode policy
+and output path. Generated PNGs are written to `work/generated/` and the result
+returns the absolute path plus a `next_action` telling the caller to deliver it
+with a `send_file` tool: a client without one can ignore it and use `output_path`.
 
-A call takes about 3 minutes (25 steps, CFG on). While it runs the server sends MCP
-progress notifications (model load, prompt encode, `n/25` steps, decode, save) and a
-heartbeat with the elapsed seconds when the worker is silent. The status texts are
-Thai (`กำลังสร้างภาพ n/25`, …). The runtime rejects prompts over 512 tokens, takes an
-advisory host-wide lock before a worker starts (a second caller waits up to 15
-minutes, then gets a structured `busy` error), removes outputs after seven days and
-caps the output directory at 1 GiB.
+Every prompt is validated (blank, length, token limit) before the first image starts, and
+an error names the entry (`prompts[2]: …`). With `count` > 1 or several `prompts` the result lists every finished image in `images[]`, each with the `prompt` it was made from (`output_paths` has
+the bare paths, `output_path` is the first image) and one `next_action` that sends them
+all with a single `send_file` call. Images inside one batch render sequentially, while separate
+callers (MCP, web UI, CLI) are not held back by a lock and may overlap: each job needs its own 6 to 8 GiB, so start them one
+at a time on a small Mac. If one fails the batch
+stops and the finished images are returned with `status: "partial"` and
+`stopped_because`; if the first one fails the call returns the plain error. Progress
+messages are prefixed `ภาพที่ i/N` and the percentage covers the whole batch. When an image is
+finished (every image, whether from a queue or a single call) the server also sends a progress message whose second line is
+`file-ready: <absolute path>`; a host that understands it can hand that picture to the user
+immediately instead of waiting for the whole queue. The final result still carries every image, so a host that ignores the line
+loses nothing. A call with
+`count` = N takes N times the time of one picture, so the caller's MCP timeout must allow for it.
+
+A call takes about half a minute per image (quick, the default). While it runs the server sends
+MCP progress notifications with a status text (model load, prompt encode,
+`กำลังสร้างภาพ n/4`, decode, save) and a heartbeat with elapsed seconds when the
+worker is silent, so the caller can show what is happening. The runtime rejects
+prompts over 512 tokens, removes outputs after three days and caps the output directory at 1 GiB.
+
+## Quality modes
+
+`quality` is a field of both tools (`-Q/--quality` in the CLI, three buttons in the web page). It holds for every picture of
+the call, for edits and for a reference picture. Without it a call is `quick`. `steps` counts only in the other two modes.
+
+| | `quick` (default) | `standard` | `high` |
+|---|---|---|---|
+| new picture | same sizes as standard | 1024×1024 and its shapes | 1:1 1328×1328, 4:3 1472×1104, 16:9 1664×928, 9:16 928×1664 |
+| edit | ~768 px | ~768 px | ~1024 px |
+| reference picture | ~768 px | ~512 px, K/V cache on | ~1024 px |
+| steps, CFG | 4 fixed steps, no CFG | 25 (–40), CFG 3 | 25 (–40), CFG 3 |
+| step cache | off | 0.25 (new pictures) | off: every step is computed |
+| time, new picture 1:1 | 30 s | 146–149 s | 319–321 s |
+| memory, whole process tree | 5.52 GiB | 5.97 GiB | 6.57 GiB |
+
+Edits and reference pictures, measured the same way: quick 32–34 s at 5.95 GiB; standard edit 218 s at 6.82 GiB, standard
+reference 59 s at 7.42 GiB; high (1024 px) 423–429 s at no more than 7.60 GiB. All numbers: seed 11, a 48 GB Apple Silicon Mac
+with a ~35 GB local LLM loaded at the same time, `footprint` of every process of the job.
+
+### Continue a quick picture in high quality
+
+When a quick picture is good, `continue_from` finishes **that** picture: the same people, pose and scene, at the high size with finer
+detail. It takes one path, or a list of one to five:
+
+```json
+{ "continue_from": ["/absolute/path/to/picture1.png", "/absolute/path/to/picture4.png"] }
+```
+
+- **Several pictures** render one after another, each in processes of its own, so the memory does not grow with their number.
+  Measured with five 1:1 pictures in one call (beside a loaded ~35 GB LLM): 507 s, about 101 s each, peak 6.54–6.61 GiB per
+  picture. The five quick pictures before them: 146 s, 5.55 GiB. All paths are checked before the first picture starts; a failure
+  part-way returns the finished ones (`status: "partial"`), and each entry of `images[]` names its `continued_from`.
+- Nothing else is needed for a picture made here: its prompt and seed are kept in `work/records/` (never inside the PNG, because
+  pictures get published) and its shape decides the size. For ONE picture `prompt` and `seed` replace the kept ones; with several
+  they are refused. `count`, `prompts` and `reference_image` are always refused; `quality` is not looked at.
+- For any other picture, also one from `edit_image`, send it alone with a `prompt` that describes the whole picture.
+- CLI: `./imagegen continue PICTURE [PICTURE ...]` (`-p` for the prompt). Web page: "💎 ทำภาพนี้ต่อเป็นคุณภาพสูง" under a picture that is not
+  in high quality yet, and one button for the whole set under the pictures of a queue.
+- How: the picture is enlarged, encoded, noised as far as 76 % of the steps, and the full model (CFG, no LoRA) draws the rest. Earlier
+  starts (40, 56 and 68 %) took longer and drifted: other cloth patterns, a stain on a chin.
+
+### Notes on the modes
+
+- **What to expect** (four subjects looked at side by side, one seed each): quick pictures are sharp with strong contrast, and hands and
+  the main sign text were right; small writing on objects comes out as nonsense and skin looks a little rough. High keeps the calm look of
+  standard and has finer hair, eyes and cloth. The same seed gives another picture in another mode; to keep the picture use `continue_from`.
+- **Quick mode** is the distilled LoRA [lightx2v/Qwen-Image-2.1-Lightning](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning)
+  (67 MB) on the same 4-bit weights. `worker.py` gives it the schedule it was trained on (nodes 1, 0.75, 0.5, 0.25 with the model's
+  resolution shift, no terminal stretch) and never bakes it into the weights. The negative prompt has no effect without CFG.
+- **The add-on file** is never downloaded by the server ([Setup](#setup), step 4). Its size is pinned (67,144,280 bytes; sha256
+  `53c69320d4163da51032f90275074028cb098556039c72b45f8dce9f0f9e34a3`). The card names no licence of its own; its base model has the
+  Qwen Research licence.
+- **High mode** was chosen by measuring: more pixels helped, more steps (40) did not, and a higher CFG broke faces.
 
 ### `edit_image`
 
 Changes an existing picture by an English instruction (colour, clothing, remove an
-object or a person, fix an anatomy flaw) and returns a new PNG; the source is never
-modified.
+object or person, fix an anatomy flaw) and returns a new PNG; the source is never modified.
 
 ```json
 {
   "prompt": "Change the shirt to red. Keep everything else unchanged.",
   "image_path": "/absolute/path/to/picture.png",
-  "steps": 25,
   "seed": 42
 }
 ```
 
-`image_path` is a PNG/JPEG/WebP (<= 25 MB, <= 50 MP, aspect ratio within 4:1): a
-file you have, or the `output_path` of an earlier `generate_image`/`edit_image`
-result (edits can be chained). The server applies the EXIF rotation, flattens
-transparency on white, drops metadata and resizes to the edit resolution (768 px
-area, aspect ratio kept) before the worker sees it. The output is about 768 px and
-takes 3 to 4 minutes. Describe only the change and end with what must stay.
+`image_path` is a PNG/JPEG/WebP (<= 25 MB, <= 50 MP, aspect ratio within 4:1): a file
+you have, or the `output_path` of an earlier `generate_image`/`edit_image` result
+(edits can be chained). The server applies the EXIF rotation, flattens transparency on
+white, drops metadata and resizes to the edit resolution (768 px area, aspect ratio kept)
+before the worker sees it. Output is about 768 px in half a minute (quick), about four minutes in
+standard; `high` gives about 1024 px in seven minutes. Describe only the change and end with what must stay. Editing uses the separately converted edit checkpoint
+(`~/Models/ImageStudio/Qwen-Image-2.1-MLX-4bit-mflux-edit`, sizes pinned; override with
+`MCP_IMAGEGEN_EDIT_MODEL_DIR`) and the generation checkpoint's byte-identical VAE for decoding.
 
-Edit memory (process-tree footprint, CFG on): 6.7 GiB at 768 px; 1024 px would be
-7.9 GiB and stock mflux 14.7 GiB. Three changes versus stock: the reference image
-is VAE-encoded in 256 px tiles (a full pass adds 3.5 GiB), the K/V cache of the
-reference tokens is off (adds 4.4 GiB at 768 px, 8 GiB at 1024 px) and the CFG
-negative embeddings are evaluated before the text encoder is freed.
+Edit memory (process-tree footprint, CFG on): 6.8 GiB at 768 px; stock mflux 14.7 GiB. Three changes versus stock: the source
+picture goes through the VAE in a process of its own (a full pass beside the other parts is +3.5 GiB), the K/V cache of the reference
+tokens is off (+4.4 GiB at 768 px, +8 GiB at 1024 px) and the CFG negative embeddings are evaluated before the encoder is freed.
+An earlier version encoded the source in 256 px tiles instead. That saved memory too, but the encoder looks at the whole picture:
+the tiled latents were 71 % off the real ones (512 px tiles 42 %; picture in and out of the VAE 36.7 dB against 44.3 dB).
+
+### Reference mode: `generate_image` with `reference_image`
+
+Makes a NEW picture that keeps the person (or subject) of ONE reference picture: "the same woman at a
+cafe", "this character as a knight". It is the optional `reference_image` field of `generate_image`
+(the project keeps exactly two tools):
+
+```json
+{
+  "prompt": "The same woman as in the reference image, now standing on a beach at sunset in a white sundress. Keep her face, hair, skin tone and age identical. Photorealistic photograph.",
+  "reference_image": "/absolute/path/to/picture.png",
+  "aspect_ratio": "9:16",
+  "seed": 12
+}
+```
+
+- **One picture only.** `reference_image` is a single path string; a list (or several lines) is refused with
+  `validation_error` before anything starts, because each extra reference picture adds tokens and memory.
+  The file rules are `edit_image`'s (PNG/JPEG/WebP, <= 25 MB, <= 50 MP, aspect within 4:1).
+- **One image per call.** `count` and `prompts` are refused with a reference (call again for another picture); the result is announced with `file-ready:` like any other image.
+- **Shape.** `aspect_ratio` sets the output at ~768 px of area (quick, the default), ~1024 px (high) or, in standard, ~512 px: 1:1 512x512, 4:3 576x448,
+  16:9 672x384, 9:16 384x672 (768 px: set `MCP_IMAGEGEN_REFERENCE_RESOLUTION=768`, cache then off); the reference may have any shape (a portrait reference gave a landscape picture).
+- **Engine.** The same low-RAM edit stage as `edit_image` (source encoded in its own process, K/V cache ON in standard at its 512 px) with the output
+  size given explicitly; the result carries `mode: "reference"`, `model: "... reference"`, the size and the seed.
+- **Likeness.** Hair, skin tone and general face stayed recognisably the same person in the test (a fictional adult);
+  fine facial detail is not identical, because there is no face-recognition model. If the face drifts, call again with
+  another seed. In quick quality parts of the old background can stay (one test: the street of the reference behind the new
+  library): describe the whole new background.
+- **K/V cache of the reference (standard only).** Measured with 4:3, seed 11, 25 steps, whole process tree:
+
+  | K/V cache | area | time | peak | size |
+  |---|---|---|---|---|
+  | off | 512 | 96.2 s | 6.40 GiB | 576x448 |
+  | **on (shipped)** | 512 | 53.5 s | 7.92 GiB | 576x448 |
+  | on | 640 | 82.1 s | 9.11 GiB | 736x544 |
+  | off | 768 | 221.7 s | 6.87 GiB | 896x672 |
+  | on | 768 | 122.8 s | 10.81 GiB | 896x672 |
+
+  The project's ceiling is 10 GiB, so a 768 px run in standard needs `MCP_IMAGEGEN_REFERENCE_RESOLUTION=768` together with
+  `MCP_IMAGEGEN_REFERENCE_KV_CACHE=0`.
+- **Step cache of plain pictures (standard only).** `MCP_IMAGEGEN_STEP_CACHE_RATIO` (0.25; 0 = off) skips that share of the
+  denoise steps: 178.2 s without it, 136.9 s with 0.25 (PSNR 33.7 dB against the uncached picture), 114.1 s with 0.4 (28.7 dB).
+  The memory does not change. `quality: "standard"` with 0 is how the first version of this project made its
+  pictures: a gallery picture of that time came out the same (39.5 dB against its published JPEG).
+- **Web UI** (`ImageGen_UI.command`): the "ภาพอ้างอิง" box takes ONE picture (file picker, never multiple) or the
+  "ใช้เป็นภาพอ้างอิง" button on a gallery picture; with a reference the count and the multi-prompt switch are turned
+  off. `POST /api/reference` stores the upload under `work/references/` (newest 10 kept, 25 MB cap while streaming)
+  and generation only ever receives files the server itself stored.
+
+## Command line
+
+You can invoke the same runtime directly from the terminal via `./imagegen` (wrapper around `.venv/bin/python cli.py`):
+
+```bash
+# Check model readiness and defaults
+./imagegen status
+
+# Generate one image (prints output path to stdout; progress goes to stderr)
+./imagegen generate "A quiet mountain lake at sunrise. Photorealistic photograph." -a 16:9 --seed 42
+
+# In high quality from the start (without -Q it is quick)
+./imagegen generate "A quiet mountain lake at sunrise. Photorealistic photograph." -Q high -o ./lake.png
+
+# The quick picture is good: finish that very picture in high quality
+./imagegen continue ./work/generated/<name>.png -o ./lake.png
+# ... or up to five of them, one after another
+./imagegen continue ./work/generated/<name1>.png ./work/generated/<name2>.png -o ./good/
+
+# Generate variations or multiple prompts, optionally copying outputs and printing JSON
+./imagegen generate "A quiet mountain lake at sunrise." -n 3 -o /tmp/lake_batch --json
+./imagegen gen --prompts "A red cat on a wooden chair." --prompts "A blue bird on a branch."
+
+# Reference mode (ONE reference image)
+./imagegen generate "The same woman standing on a beach at sunset." -r ./portrait.png -a 9:16
+
+# Edit an existing image
+./imagegen edit ./photo.png "Change the shirt to red. Keep everything else unchanged." -o ./edited.png
+```
 
 ## How the low-RAM recipe works
 
@@ -179,7 +343,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python -m py_compile server.py image_runtime.py worker.py
 ```
 
-Opt into the real MCP stdio smoke (one real image, about 3 minutes, also checks that
+Opt into the real MCP stdio smoke (one real image, also checks that
 the progress notifications arrive) only when the GPU is free:
 
 ```bash

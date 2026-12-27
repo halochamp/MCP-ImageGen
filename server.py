@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from mcp.server.fastmcp import Context, FastMCP
 
 import image_runtime
@@ -27,11 +29,30 @@ PROMPT_GUIDE = (
     "a bare 'sign that says X' often adds extra gibberish lines. Thai text is not "
     "verified. Choose aspect_ratio from 1:1 (default), 4:3, 16:9 or 9:16 only when "
     "the request asks or implies it (wallpaper/banner -> 16:9, phone/portrait "
-    "poster -> 9:16); leave it out for 1:1. Keep steps at the default 25 (fewer "
-    "steps give under-converged images). The same prompt, aspect_ratio, steps and "
-    "seed reproduce the same image. One call renders ONE image and takes about 3 "
-    "minutes (the server reports progress while it works); ask for another seed "
-    "only if the user wants another candidate. Call generate_image one at a time."
+    "poster -> 9:16); leave it out for 1:1. Leave steps out "
+    "(quick has its own; the other qualities use 25). The same prompt, aspect_ratio, steps and "
+    "seed reproduce the same image. By default one call renders ONE quick image in "
+    "about half a minute (the server reports progress while it works). When the user "
+    "asks for several pictures, send them in ONE call and the server queues them and "
+    "renders them one after another (about half a minute each), then "
+    "returns them all in images[] with one send_file instruction for every path: "
+    "DIFFERENT pictures (\"a cat, a dog, a bird\") -> prompts=[\"<prompt 1>\", "
+    "\"<prompt 2>\", ...] (1-5 prompts, each written by this guide, all the same "
+    "aspect_ratio; leave out prompt and count); several VARIATIONS of one idea "
+    "(\"4 options\") -> prompt + count=N (1-5, consecutive seeds). Never more than 5, "
+    "never send count for a single picture, and do not loop generate_image yourself "
+    "to make several. Call generate_image one at a time."
+)
+
+QUALITY_GUIDE = (
+    "quality: leave it out for a quick picture (the default, about half a minute, full size). \"high\" (about 5-6 minutes, a "
+    "larger picture with more detail) when the user asks for the best quality, a large picture or a print (Thai: คุณภาพสูง, "
+    "สวยที่สุด, ละเอียด, งานจริง). \"standard\" (about 2-3 minutes) only when the user asks for the standard one. It holds for "
+    "every picture of the call. continue_from = the path of an earlier picture (its output_path) finishes THAT picture in "
+    "high quality: the same scene and people, larger and finer, about 2 minutes. Use it, with no other field, when the user "
+    "likes a picture and wants it properly (Thai: เอาภาพนี้ต่อแบบคุณภาพสูง, ภาพที่ 2 ดี ทำแบบดีๆ ให้หน่อย). Several chosen pictures: ONE "
+    "call with a list of 1-5 paths; they render one after another. Only for a picture not made here send prompt too, "
+    "describing it."
 )
 
 EDIT_GUIDE = (
@@ -49,8 +70,24 @@ EDIT_GUIDE = (
     "asks to change them. Name the object clearly (position or colour helps: 'the "
     "man on the left', 'the blue vase'); one change per call works best. The "
     "result is a NEW file of about 768 px (the original is untouched) and takes "
-    "about 3-4 minutes; the server reports progress while it works. Call "
-    "edit_image one at a time, and never together with generate_image."
+    "about half a minute; the server reports progress while it works. Call "
+    "edit_image one at a time, and never together with generate_image. "
+    "quality: leave it out (quick), or \"high\" (about 7 minutes, about 1024 px) when they ask for the best quality, or "
+    "\"standard\" (about 4 minutes) when they ask for the standard one."
+)
+
+REFERENCE_GUIDE = (
+    "Reference mode: generate_image with reference_image=<absolute path of ONE picture> makes a NEW picture that keeps the "
+    "person (or subject) of that picture: use it for 'the same woman on a beach', 'make this character a knight', 'another "
+    "photo of him in a suit'. reference_image is exactly ONE absolute file path (the file the user attached, or the "
+    "output_path of an earlier call), never a list: a second picture is refused because every extra picture adds memory. "
+    "Write the prompt in English as a description of the NEW picture that begins by linking the identity and ends with what "
+    "must stay: 'The same woman as in the reference image, now standing on a beach at sunset in a white sundress. Keep her "
+    "face, hair, skin tone and age identical. Photorealistic photograph.' aspect_ratio sets the shape (about 768 px of "
+    "area: 1:1 768x768, 4:3 896x672, 16:9 1024x576, 9:16 576x1024). Reference mode renders ONE picture per call and does not "
+    "accept count or prompts (call again for another picture, one at a time); it takes about half a minute. The likeness is "
+    "close but not guaranteed (there is no face-recognition model): if the face drifts, call again with another seed. To "
+    "change the reference picture itself (the clothes, remove an object) use edit_image instead."
 )
 
 mcp = FastMCP(
@@ -63,32 +100,66 @@ mcp = FastMCP(
         "output_path so the user receives the image in the chat. "
         + PROMPT_GUIDE
         + " "
+        + QUALITY_GUIDE
+        + " "
         + EDIT_GUIDE
+        + " "
+        + REFERENCE_GUIDE
     ),
 )
 
 
 @mcp.tool(
     description=(
-        "Generate one PNG from a prompt (about 3 minutes; progress is reported). "
-        "The server fixes the model, output directory, guidance and negative "
-        "prompt; the result carries output_path and a next_action to follow. "
+        "Generate a PNG from a prompt (about half a minute per image; progress is "
+        "reported). One prompt renders one image; prompt + count=2..5 queues that "
+        "many variations; prompts=[...] (1-5 different prompts, same size) queues one "
+        "picture per prompt. Queued images render one after another and all come back "
+        "in one result. The server fixes the model, "
+        "output directory, guidance and negative prompt; the result carries "
+        "output_path (every path in images[] when count > 1) and a next_action to "
+        "follow. With reference_image (ONE picture path) it makes ONE new picture of "
+        "the same person/subject (no count/prompts). "
         + PROMPT_GUIDE
+        + " "
+        + QUALITY_GUIDE
+        + " "
+        + REFERENCE_GUIDE
     )
 )
 async def generate_image(
-    prompt: str,
+    prompt: str | None = None,
     aspect_ratio: str = image_runtime.DEFAULT_ASPECT_RATIO,
     steps: int = image_runtime.DEFAULT_STEPS,
     seed: int | None = None,
+    count: int = image_runtime.DEFAULT_COUNT,
+    prompts: list[str] | None = None,
+    reference_image: str | None = None,
+    continue_from: str | list[str] | None = None,
+    quality: Literal["quick", "standard", "high"] = "quick",
     ctx: Context = None,  # type: ignore[assignment]
 ) -> dict[str, object]:
-    """Generate one local PNG from an English or multilingual prompt.
+    """Generate one local PNG, `count` (1-5) variations of `prompt`, or one PNG per entry of `prompts`.
 
+    `reference_image` (the absolute path of ONE picture) switches to reference mode: one new picture of the same
+    person/subject in the scene `prompt` describes, at about 768 px of area in `aspect_ratio` (standard 512, high 1024); count and prompts are
+    refused with it.
+
+    `continue_from` (the absolute path of an earlier picture, or a list of 1-5) finishes each picture in high quality:
+    same scene, high size, one after another. Everything else can be left out for pictures this server made; count,
+    prompts and reference_image are refused, and with several pictures prompt and seed too.
+
+    quality is "quick" (default, 4 fixed steps), "standard" (25 steps, same size) or "high"
+    (1328x1328, 1472x1104, 1664x928 or 928x1664, no step cache).
     aspect_ratio is one of 1:1 (default, 1024x1024), 4:3 (1152x864), 16:9
     (1280x720) or 9:16 (720x1280). The model snapshot, runtime policy, output
     directory, offline behavior and guidance are fixed by the server. The seed is
-    returned when the server chooses one.
+    returned when the server chooses one. With count > 1 image i uses seed + i, the
+    images render one after another, and the result lists them all in `images`
+    (a failure part-way returns the finished ones with status "partial"). `prompts`
+    (1-5 strings, used instead of `prompt`/`count`) makes one picture per prompt; all
+    pictures share aspect_ratio and steps, and every prompt is checked before any
+    image starts.
     """
 
     async def report(progress: float, message: str) -> None:
@@ -100,19 +171,44 @@ async def generate_image(
                 # completed local generation into an unhandled server error.
                 pass
 
+    # Every finished image is announced on its own `file-ready:` line so a host can hand the
+    # picture to the user at once (one at a time, like the web UI), whether it came from a
+    # queue or from one of several calls an agent made in parallel (those calls only return
+    # together, so without the line the user would get all pictures at the very end).
+    queue = continue_from if isinstance(continue_from, list) else prompts
+    total = len(dict.fromkeys(queue)) if queue is continue_from and queue else len(queue) if isinstance(queue, list) else count
+    if not isinstance(total, int) or isinstance(total, bool) or total < 1:
+        total = 1
+    finished = 0
+
+    async def announce(result: dict[str, object]) -> None:
+        nonlocal finished
+        finished += 1
+        label = f"ภาพที่ {finished}/{total} เสร็จแล้ว" if total > 1 else "ภาพเสร็จแล้ว"
+        await report(
+            finished / total * 100,
+            f"{label}\n{image_runtime.FILE_READY_PREFIX}{result['output_path']}",
+        )
+
     return await image_runtime.generate_image(
         prompt,
         aspect_ratio=aspect_ratio,
         steps=steps,
         seed=seed,
+        count=count,
+        prompts=prompts,
+        reference_image=reference_image,
+        continue_from=continue_from,
+        quality=quality,
         progress=report,
+        on_image=announce,
     )
 
 
 @mcp.tool(
     description=(
-        "Edit an existing picture by instruction and return a new PNG (about 3-4 "
-        "minutes; progress is reported). The server fixes the model, output "
+        "Edit an existing picture by instruction and return a new PNG (about half a "
+        "minute; progress is reported). The server fixes the model, output "
         "directory, guidance and negative prompt; the result carries output_path "
         "and a next_action to follow. " + EDIT_GUIDE
     )
@@ -122,6 +218,7 @@ async def edit_image(
     image_path: str,
     steps: int = image_runtime.DEFAULT_STEPS,
     seed: int | None = None,
+    quality: Literal["quick", "standard", "high"] = "quick",
     ctx: Context = None,  # type: ignore[assignment]
 ) -> dict[str, object]:
     """Edit the picture at `image_path` as the English instruction `prompt`.
@@ -144,6 +241,7 @@ async def edit_image(
         image_path,
         steps=steps,
         seed=seed,
+        quality=quality,
         progress=report,
     )
 

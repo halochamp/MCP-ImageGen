@@ -13,10 +13,12 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import threading
 import time
+import uuid
 from typing import Any, AsyncIterator, Dict, List, Optional
 import webbrowser
 
@@ -31,6 +33,9 @@ import image_runtime
 PROJECT_DIR = Path(__file__).resolve().parent
 GENERATED_DIR = PROJECT_DIR / "work" / "generated"
 GALLERY_META_PATH = PROJECT_DIR / "work" / "gallery_meta.json"
+REFERENCE_DIR = PROJECT_DIR / "work" / "references"   # the ONE reference picture the UI uploaded (newest few kept)
+REFERENCE_KEEP = 10
+REFERENCE_ID_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|jpeg|webp)$")
 UI_DIR = PROJECT_DIR / "ui"
 INDEX_HTML_PATH = UI_DIR / "index.html"
 
@@ -96,13 +101,15 @@ def get_all_gallery_images() -> List[Dict[str, Any]]:
                     w, h = img.size
             except Exception:
                 pass
+            record = image_runtime.read_record(str(GENERATED_DIR / fname))  # made by an agent or the CLI
             meta[fname] = {
                 "filename": fname,
-                "prompt": "Unrecorded prompt (prior generation)",
+                "prompt": record.get("prompt") or "Unrecorded prompt (prior generation)",
                 "width": w,
                 "height": h,
-                "steps": image_runtime.DEFAULT_STEPS,
-                "seed": None,
+                "steps": record.get("steps", image_runtime.DEFAULT_STEPS),
+                "quality": record.get("quality"),
+                "seed": record.get("seed"),
                 "created_at": st.st_mtime,
                 "created_at_iso": datetime.fromtimestamp(st.st_mtime).isoformat(),
                 "size_bytes": st.st_size,
@@ -133,6 +140,9 @@ def record_generated_image(
     seed: Optional[int],
     wall_time_seconds: Optional[float],
     max_rss_bytes: Optional[int],
+    reference: Optional[str] = None,
+    quality: str = image_runtime.DEFAULT_QUALITY,
+    continued_from: Optional[str] = None,
 ) -> Dict[str, Any]:
     meta = _load_raw_gallery_meta()
     target = GENERATED_DIR / filename
@@ -151,6 +161,7 @@ def record_generated_image(
         "width": width,
         "height": height,
         "steps": steps,
+        "quality": quality,
         "seed": seed,
         "created_at": mtime,
         "created_at_iso": datetime.fromtimestamp(mtime).isoformat(),
@@ -158,30 +169,112 @@ def record_generated_image(
         "wall_time_seconds": wall_time_seconds,
         "max_rss_bytes": max_rss_bytes,
     }
+    if reference is not None:
+        entry["reference"] = reference  # a reference-mode picture: "upload" or the gallery picture it came from
+    if continued_from is not None:
+        entry["continued_from"] = continued_from
     meta[filename] = entry
     _save_raw_gallery_meta(meta)
     return entry
 
 
 class GenerateRequest(BaseModel):
-    prompt: str = Field(..., description="Prompt text")
+    prompt: Optional[str] = Field(default=None, description="Prompt text (one picture, or count variations)")
+    prompts: Optional[List[str]] = Field(
+        default=None,
+        description="One prompt per picture (1-5); instead of prompt/count",
+    )
     aspect_ratio: str = Field(default=image_runtime.DEFAULT_ASPECT_RATIO)
     steps: int = Field(default=image_runtime.DEFAULT_STEPS, ge=image_runtime.MIN_STEPS, le=image_runtime.MAX_STEPS)
+    quality: str = Field(default=image_runtime.DEFAULT_QUALITY, pattern="^(" + "|".join(image_runtime.QUALITIES) + ")$")
     seed: Optional[int] = Field(default=None, ge=0, le=image_runtime.MAX_SEED)
+    count: int = Field(default=image_runtime.DEFAULT_COUNT, ge=image_runtime.MIN_COUNT, le=image_runtime.MAX_COUNT)
+    # Reference mode (ONE picture): an uploaded file (reference_id from POST /api/reference) OR a gallery picture
+    # (reference_filename). At most one of the two; with either, count must be 1 and prompts is not used.
+    reference_id: Optional[str] = Field(default=None, description="id returned by POST /api/reference")
+    reference_filename: Optional[str] = Field(default=None, description="a picture already in the gallery")
+    # Finish 1-5 gallery pictures in high quality, one after another; size, prompt and seed are each picture's own.
+    continue_filenames: Optional[List[str]] = Field(
+        default=None, min_length=1, max_length=image_runtime.MAX_COUNT, description="gallery pictures to finish in high quality"
+    )
+
+
+class ReferenceError(Exception):
+    """The reference the request names is not usable (the message is shown to the user)."""
+
+
+def resolve_reference(req: "GenerateRequest") -> Optional[str]:
+    """The absolute path of the request's ONE reference picture, or None when it has none.
+
+    Only files this server itself stored are accepted (work/references/<id> or work/generated/<name>.png), never a
+    client-supplied path."""
+
+    if req.reference_id is None and req.reference_filename is None:
+        return None
+    if req.reference_id is not None and req.reference_filename is not None:
+        raise ReferenceError("Only ONE reference picture is accepted: choose an uploaded file or a gallery picture, not both.")
+    if req.prompts or req.count != image_runtime.DEFAULT_COUNT:
+        raise ReferenceError("Reference mode renders ONE image per call: turn off multi-prompt and set the count to 1.")
+    if req.reference_id is not None:
+        if not REFERENCE_ID_RE.match(req.reference_id):
+            raise ReferenceError("Invalid reference id.")
+        target = (REFERENCE_DIR / req.reference_id).resolve()
+        if target.parent != REFERENCE_DIR.resolve() or not target.is_file():
+            raise ReferenceError("The uploaded reference picture is gone: upload it again.")
+        return str(target)
+    return gallery_picture(req.reference_filename)
+
+
+def gallery_picture(name: str) -> str:
+    """The absolute path of a picture in the gallery; a client never names a path."""
+
+    if not name.endswith(".png") or "/" in name or "\\" in name or ".." in name:
+        raise ReferenceError("Invalid gallery filename.")
+    target = (GENERATED_DIR / name).resolve()
+    if target.parent != GENERATED_DIR.resolve() or not target.is_file():
+        raise ReferenceError("The chosen gallery picture no longer exists.")
+    return str(target)
+
+
+def reference_label(req: "GenerateRequest") -> Optional[str]:
+    if req.reference_filename is not None:
+        return req.reference_filename
+    return "upload" if req.reference_id is not None else None
 
 
 def record_generated_result(result: Dict[str, Any], req: "GenerateRequest") -> Dict[str, Any]:
     """Record the generated image in the gallery."""
     return record_generated_image(
         filename=Path(str(result["output_path"])).name,
-        prompt=req.prompt,
+        prompt=str(result.get("prompt") or req.prompt or ""),
         width=int(result["width"]),
         height=int(result["height"]),
         steps=int(result.get("steps", req.steps)),
         seed=int(result["seed"]) if result.get("seed") is not None else None,
         wall_time_seconds=float(result.get("wall_time_seconds", 0.0)),
         max_rss_bytes=int(result.get("max_rss_bytes", 0)),
+        reference=reference_label(req),
+        quality=str(result.get("quality", req.quality)),
+        continued_from=Path(str(result["continued_from"])).name if result.get("continued_from") else None,
     )
+
+
+def record_missing_images(
+    result: Dict[str, Any], recorded: List[Dict[str, Any]], req: "GenerateRequest"
+) -> None:
+    """Make sure every image of a finished result is in the gallery, in result order.
+
+    on_image normally records each image the moment it is done; this catches any image that
+    was not handed over (so a result is never reported without its pictures in the gallery).
+    """
+    listed = result.get("images")
+    items = listed if isinstance(listed, list) and listed else [result]
+    have = {entry["filename"] for entry in recorded}
+    for item in items:
+        merged = {**result, **item} if isinstance(item, dict) else result
+        if Path(str(merged["output_path"])).name not in have:
+            recorded.append(record_generated_result(merged, req))
+            have.add(recorded[-1]["filename"])
 
 
 def create_app() -> FastAPI:
@@ -263,13 +356,82 @@ def create_app() -> FastAPI:
             _save_raw_gallery_meta(meta)
         return {"ok": True, "deleted": filename}
 
+    @app.post("/api/reference")
+    async def api_upload_reference(request: Request) -> JSONResponse:
+        """Store ONE reference picture (the raw request body; the extension comes from X-File-Name).
+
+        The body is read in chunks and refused past the 25 MB input cap, so a huge upload never sits in memory; the file is then
+        validated like any edit source (type, size, pixels, aspect). Only the newest few uploads are kept."""
+
+        name = request.headers.get("x-file-name", "")
+        suffix = Path(name).suffix.lower()
+        if suffix not in image_runtime.INPUT_EXTENSIONS:
+            return JSONResponse({"ok": False, "error": "The reference must be a PNG, JPEG or WebP picture."}, status_code=400)
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > image_runtime.MAX_INPUT_BYTES:
+            return JSONResponse({"ok": False, "error": "The picture is larger than 25 MB."}, status_code=413)
+        REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
+        reference_id = uuid.uuid4().hex + (".jpg" if suffix == ".jpeg" else suffix)
+        target = REFERENCE_DIR / reference_id
+        written = 0
+        try:
+            with open(target, "wb") as handle:
+                async for chunk in request.stream():
+                    written += len(chunk)
+                    if written > image_runtime.MAX_INPUT_BYTES:
+                        raise ReferenceError("The picture is larger than 25 MB.")
+                    handle.write(chunk)
+            if written == 0:
+                raise ReferenceError("The upload is empty.")
+            prepared, size, error = image_runtime.prepare_edit_source(str(target))
+            if error is not None:
+                raise ReferenceError(str(error.get("error", "The picture is not usable.")).replace("image_path", "the picture"))
+            if prepared is not None:
+                prepared.unlink(missing_ok=True)  # only a validation pass: generation prepares its own copy
+        except ReferenceError as exc:
+            target.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=413 if "25 MB" in str(exc) else 400)
+        except OSError:
+            target.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": "Could not store the picture."}, status_code=500)
+        kept = sorted((f for f in REFERENCE_DIR.iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime, reverse=True)
+        for stale in kept[REFERENCE_KEEP:]:
+            stale.unlink(missing_ok=True)
+        return JSONResponse({"ok": True, "reference_id": reference_id, "bytes": written, "name": name[:120]})
+
+    @app.get("/api/reference/{reference_id}")
+    async def api_serve_reference(reference_id: str) -> FileResponse:
+        if not REFERENCE_ID_RE.match(reference_id):
+            raise HTTPException(status_code=400, detail="Invalid reference id")
+        target = (REFERENCE_DIR / reference_id).resolve()
+        if target.parent != REFERENCE_DIR.resolve() or not target.is_file():
+            raise HTTPException(status_code=404, detail="Reference not found")
+        media = {".png": "image/png", ".webp": "image/webp"}.get(target.suffix, "image/jpeg")
+        return FileResponse(str(target), media_type=media, headers={"Cache-Control": "no-store"})
+
     @app.post("/api/generate")
     async def api_generate(req: GenerateRequest) -> JSONResponse:
+        try:
+            reference_path = resolve_reference(req)
+            continue_paths = [gallery_picture(name) for name in req.continue_filenames] if req.continue_filenames else None
+        except ReferenceError as exc:
+            return JSONResponse({"ok": False, "error_type": "validation_error", "error": str(exc)}, status_code=400)
+        recorded: List[Dict[str, Any]] = []
+
+        async def on_image(image_result: Dict[str, Any]) -> None:
+            recorded.append(record_generated_result(image_result, req))
+
         result = await image_runtime.generate_image(
             prompt=req.prompt,
+            prompts=req.prompts,
             aspect_ratio=req.aspect_ratio,
             steps=req.steps,
             seed=req.seed,
+            count=req.count,
+            reference_image=reference_path,
+            continue_from=continue_paths,
+            quality=req.quality,
+            on_image=on_image,
         )
         if result.get("ok") is not True:
             status_code = 400
@@ -279,16 +441,17 @@ def create_app() -> FastAPI:
                 status_code = 504
             return JSONResponse(result, status_code=status_code)
 
-        meta_entry = record_generated_result(result, req)
+        record_missing_images(result, recorded, req)
+        meta_entry = recorded[0]
         filename = meta_entry["filename"]
 
         return JSONResponse(
             {
                 "ok": True,
-                "status": "completed",
+                "status": result.get("status", "completed"),
                 "image": meta_entry,
                 "image_url": f"/api/images/{filename}",
-                "images": [meta_entry],
+                "images": recorded,
                 "result": result,
             }
         )
@@ -296,31 +459,60 @@ def create_app() -> FastAPI:
     @app.post("/api/generate/stream")
     async def api_generate_stream(req: GenerateRequest) -> StreamingResponse:
         """Stream progress updates via SSE during generation."""
+        try:
+            reference_path = resolve_reference(req)
+            continue_paths = [gallery_picture(name) for name in req.continue_filenames] if req.continue_filenames else None
+        except ReferenceError as exc:
+            return JSONResponse({"ok": False, "error_type": "validation_error", "error": str(exc)}, status_code=400)
         queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
 
         async def progress_reporter(value: float, message: str) -> None:
             await queue.put({"type": "progress", "percent": value, "message": message})
 
+        recorded: List[Dict[str, Any]] = []
+
+        async def on_image(image_result: Dict[str, Any]) -> None:
+            # Each finished image is saved and announced at once, while the queue keeps rendering.
+            entry = record_generated_result(image_result, req)
+            recorded.append(entry)
+            await queue.put({
+                "type": "image",
+                "index": len(recorded),
+                "count": len(req.continue_filenames or req.prompts or ()) or req.count,
+                "image": entry,
+                "image_url": f"/api/images/{entry['filename']}",
+            })
+
         async def run_task() -> None:
             try:
                 result = await image_runtime.generate_image(
                     prompt=req.prompt,
+                    prompts=req.prompts,
                     aspect_ratio=req.aspect_ratio,
                     steps=req.steps,
                     seed=req.seed,
+                    count=req.count,
+                    reference_image=reference_path,
+                    continue_from=continue_paths,
+                    quality=req.quality,
                     progress=progress_reporter,
+                    on_image=on_image,
                 )
                 if result.get("ok") is not True:
                     await queue.put({"type": "error", "error": result})
                     return
 
-                meta_entry = record_generated_result(result, req)
+                record_missing_images(result, recorded, req)
+                meta_entry = recorded[0]
                 filename = meta_entry["filename"]
                 await queue.put({
                     "type": "completed",
+                    "status": result.get("status", "completed"),
+                    "count_requested": len(req.continue_filenames or req.prompts or ()) or req.count,
+                    "count_completed": len(recorded),
                     "image": meta_entry,
                     "image_url": f"/api/images/{filename}",
-                    "images": [meta_entry],
+                    "images": recorded,
                     "result": result,
                 })
             except Exception as exc:
