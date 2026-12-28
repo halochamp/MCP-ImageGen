@@ -78,7 +78,8 @@ EDIT_GUIDE = (
     "about half a minute; the server reports progress while it works. Call "
     "edit_image one at a time, and never together with generate_image. "
     "quality: leave it out (quick), or \"high\" (about 7 minutes, about 1024 px) when they ask for the best quality, or "
-    "\"standard\" (about 4 minutes) when they ask for the standard one."
+    "\"standard\" (about 4 minutes) when they ask for the standard one. A quick edit may slide the whole picture a little "
+    "sideways: when the user says that the rest must stay exactly in its place, use \"standard\"."
 )
 
 REFERENCE_GUIDE = (
@@ -269,9 +270,6 @@ async def edit_image(
     output directory at about 768 px (aspect ratio kept). The model snapshot,
     runtime policy, offline behavior and guidance are fixed by the server. The seed
     is returned when the server chooses one.
-
-    A `quick` edit may slide the whole picture a little sideways. When everything else
-    must stay exactly in place, use quality="standard" (2-4 minutes).
     """
 
     async def report(progress: float, message: str) -> None:

@@ -163,6 +163,7 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_edit_guidance_reaches_instructions_and_tool_description(self) -> None:
         tools = {tool.name: tool for tool in await server.mcp.list_tools()}
         description = tools["edit_image"].description
+        self.assertIn("may slide the whole picture", description)  # agents read this text, not the docstring
         for text in (server.mcp.instructions, description):
             self.assertIn("Edit guide", text)
             self.assertIn("Keep everything else unchanged", text)
