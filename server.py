@@ -269,6 +269,9 @@ async def edit_image(
     output directory at about 768 px (aspect ratio kept). The model snapshot,
     runtime policy, offline behavior and guidance are fixed by the server. The seed
     is returned when the server chooses one.
+
+    A `quick` edit may slide the whole picture a little sideways. When everything else
+    must stay exactly in place, use quality="standard" (2-4 minutes).
     """
 
     async def report(progress: float, message: str) -> None:

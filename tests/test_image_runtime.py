@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 import sys
+import subprocess
 import tempfile
 import time
 import unittest
@@ -215,7 +216,42 @@ class SnapshotAndOutputTests(unittest.TestCase):
             target = root / relative_path
             target.parent.mkdir(parents=True, exist_ok=True)
             with open(target, "wb") as handle:
-                handle.truncate(size)  # sparse file of the pinned size
+                handle.truncate(size[0] if isinstance(size, tuple) else size)  # sparse file of the pinned size
+
+    def test_the_edit_weights_of_both_mlx_versions_are_accepted_and_no_others(self) -> None:
+        name, sizes = "transformer/model.safetensors", image_runtime.EDIT_PINNED_FILE_SIZES
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._write_pinned_files(root, sizes)
+            for size, ready in ((sizes[name][0], True), (sizes[name][1], True), (sizes[name][1] + 1, False)):
+                with open(root / name, "wb") as handle:
+                    handle.truncate(size)
+                self.assertEqual(image_runtime.check_snapshot_ready(root, sizes)[0], ready, size)
+
+    def test_another_program_can_choose_folder_python_and_browser(self) -> None:
+        code = ("import asyncio, drawing_page, image_runtime as r\n"
+                "print(r.WORK_DIR, r.GENERATED_DIR, r.INPUT_DIR, r.PREVIEW_DIR, r._records_dir(), r.WORKER_PYTHON, asyncio.run(drawing_page._browser_program()), sep='\\n')")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = str(Path(temp_dir).resolve())
+            env = {**os.environ, "MCP_IMAGEGEN_WORK_DIR": root, "MCP_IMAGEGEN_WORKER_PYTHON": "/other/python",
+                   "MCP_IMAGEGEN_BROWSER_COMMAND": json.dumps(["/bin/echo", "/bin/ls"])}
+            out = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_DIR, env=env, capture_output=True, text=True, check=True).stdout.split("\n")
+            self.assertEqual(out[:7], [root, *(f"{root}/{n}" for n in ("generated", "inputs", "previews", "records")), "/other/python", "/bin/ls"])
+            env["MCP_IMAGEGEN_BROWSER_COMMAND"] = json.dumps(["/bin/sh", "-c", "echo no browser here >&2; exit 1"])
+            failed = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_DIR, env=env, capture_output=True, text=True)
+            self.assertIn("no browser here", failed.stderr)
+
+    def test_the_host_program_can_refuse_for_want_of_memory_and_say_where_the_weights_are(self) -> None:
+        for command, answer in ((["/bin/sh", "-c", "echo no room; exit 1"], "no room"), (["/bin/sh", "-c", "echo fine"], ""),
+                                (["/bin/sh", "-c", "exit 3"], ""), (["/no/such/program"], "")):
+            with patch.dict(os.environ, {"MCP_IMAGEGEN_ROOM_COMMAND": json.dumps(command)}):
+                self.assertEqual(asyncio.run(image_runtime._no_room()), answer, command)
+        with patch.dict(os.environ, {"MCP_IMAGEGEN_ROOM_COMMAND": json.dumps(["/bin/sh", "-c", "echo no room; exit 1"])}):
+            result = asyncio.run(image_runtime._run_worker({"output": "/tmp/never.png"}, timeout_seconds=5))
+        self.assertEqual((result["error_type"], result["error"]), ("not_enough_memory", "no room"))
+        with patch.dict(os.environ, {"MCP_IMAGEGEN_MODEL_HINT": "Open the Model page."}):
+            self.assertEqual(image_runtime._error("model_not_ready", "Missing.")["error"], "Missing. Open the Model page.")
+            self.assertEqual(image_runtime._error("timeout", "Slow.")["error"], "Slow.")
 
     def test_output_path_stays_inside_controlled_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -964,7 +1000,7 @@ class EditSourceTests(unittest.TestCase):
     def test_edit_model_pins_cover_every_required_file(self) -> None:
         self.assertEqual(set(image_runtime.EDIT_PINNED_FILE_SIZES), set(image_runtime.PINNED_FILE_SIZES))
         self.assertGreater(
-            image_runtime.EDIT_PINNED_FILE_SIZES["text_encoder/model.safetensors"],
+            min(image_runtime.EDIT_PINNED_FILE_SIZES["text_encoder/model.safetensors"]),
             image_runtime.PINNED_FILE_SIZES["text_encoder/model.safetensors"],
         )  # the edit encoder carries the vision tower
         self.assertEqual(

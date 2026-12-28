@@ -219,6 +219,8 @@ detail. It takes one path, or a list of one to five:
 
 ### Notes on the modes
 
+- **A quick edit may slide the picture sideways** by 7–9 % of its width, always to the left (two pictures, 2026-12-28). It comes from the
+  add-on. When everything must stay where it is, use `standard`.
 - **What to expect** (four subjects looked at side by side, one seed each): quick pictures are sharp with strong contrast, and hands and
   the main sign text were right; small writing on objects comes out as nonsense and skin looks a little rough. High keeps the calm look of
   standard and has finer hair, eyes and cloth. The same seed gives another picture in another mode; to keep the picture use `continue_from`.

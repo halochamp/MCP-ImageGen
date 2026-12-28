@@ -25,7 +25,6 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 import webbrowser
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -35,10 +34,11 @@ import image_runtime
 import text_overlay
 
 PROJECT_DIR = Path(__file__).resolve().parent
-GENERATED_DIR = PROJECT_DIR / "work" / "generated"
-GALLERY_META_PATH = PROJECT_DIR / "work" / "gallery_meta.json"
-REFERENCE_DIR = PROJECT_DIR / "work" / "references"   # the ONE reference picture the UI uploaded (newest few kept)
+GENERATED_DIR = image_runtime.WORK_DIR / "generated"
+GALLERY_META_PATH = image_runtime.WORK_DIR / "gallery_meta.json"
+REFERENCE_DIR = image_runtime.WORK_DIR / "references"   # the ONE reference picture the UI uploaded (newest few kept)
 REFERENCE_KEEP = 10
+LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 REFERENCE_ID_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|jpeg|webp)$")
 UI_DIR = PROJECT_DIR / "ui"
 INDEX_HTML_PATH = UI_DIR / "index.html"
@@ -46,7 +46,6 @@ INDEX_HTML_PATH = UI_DIR / "index.html"
 
 def ensure_work_dirs() -> None:
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    UI_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _load_raw_gallery_meta() -> Dict[str, Dict[str, Any]]:
@@ -330,13 +329,14 @@ def create_app() -> FastAPI:
         version="1.0.0",
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    @app.middleware("http")
+    async def own_page_only(request: Request, call_next):
+        """No other web site may read, make or delete pictures here (until 2026-12-27 any page open in a browser could)."""
+        host = request.headers.get("host", "")
+        origin = request.headers.get("origin")
+        if host.rsplit(":", 1)[0] not in LOCAL_HOSTS or (origin is not None and origin != f"http://{host}"):
+            return JSONResponse({"ok": False, "error": "only the page of this program may ask"}, status_code=403)
+        return await call_next(request)
 
     @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
     async def serve_index() -> HTMLResponse:

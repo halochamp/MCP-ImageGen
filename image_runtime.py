@@ -20,8 +20,12 @@ from PIL import Image, ImageOps
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
-GENERATED_DIR = PROJECT_DIR / "work" / "generated"
+# Pictures and their records. MCP_IMAGEGEN_WORK_DIR: another place, for a program folder that may not be written to (a signed app).
+WORK_DIR = Path(os.environ.get("MCP_IMAGEGEN_WORK_DIR") or PROJECT_DIR / "work").expanduser()
+GENERATED_DIR = WORK_DIR / "generated"
 WORKER_PATH = PROJECT_DIR / "worker.py"
+# The Python that draws (MLX + mflux), when it is not the one that runs the server.
+WORKER_PYTHON = os.environ.get("MCP_IMAGEGEN_WORKER_PYTHON") or sys.executable
 # Appended to every successful result so the calling agent delivers the image to the user.
 SEND_FILE_HINT = (
     "REQUIRED NEXT STEP: call the send_file tool now with path={path} so the "
@@ -76,9 +80,9 @@ EDIT_PINNED_FILE_SIZES = {
     "processor/tokenizer.json": 11_422_654,
     "scheduler/scheduler_config.json": 485,
     "text_encoder/config.json": 1_621,
-    "text_encoder/model.safetensors": 5_127_767_708,
+    "text_encoder/model.safetensors": (5_127_767_708, 5_127_768_128),   # written by MLX 0.32 / 0.33: other header, same weights
     "transformer/config.json": 474,
-    "transformer/model.safetensors": 4_148_573_734,
+    "transformer/model.safetensors": (4_148_573_734, 4_148_574_056),
     "vae/config.json": 2_100,
     "vae/model.safetensors": 1_350_989_232,
 }
@@ -96,8 +100,8 @@ REFERENCE_KV_CACHE = os.environ.get("MCP_IMAGEGEN_REFERENCE_KV_CACHE", "1") == "
 # measured 1:1 1024x1024 beside a ~35 GB local LLM: 178.2 s -> 136.9 s (-23%), RAM unchanged (6.12 vs 6.08 GiB), PSNR 33.7 dB vs the
 # uncached picture (0.4 = 114.1 s, 28.7 dB). Set MCP_IMAGEGEN_STEP_CACHE_RATIO=0 for the exact uncached picture.
 STEP_CACHE_RATIO = float(os.environ.get("MCP_IMAGEGEN_STEP_CACHE_RATIO", "0.25"))
-INPUT_DIR = PROJECT_DIR / "work" / "inputs"
-PREVIEW_DIR = PROJECT_DIR / "work" / "previews"
+INPUT_DIR = WORK_DIR / "inputs"
+PREVIEW_DIR = WORK_DIR / "previews"
 INPUT_RETENTION_SECONDS = 60 * 60
 MAX_INPUT_BYTES = 25 * 1024 * 1024
 MAX_INPUT_PIXELS = 50_000_000
@@ -174,6 +178,9 @@ ImageCallback = Callable[[dict[str, object]], Awaitable[None]]
 
 
 def _error(error_type: str, message: str) -> dict[str, object]:
+    if error_type == "model_not_ready":  # a program that brings its own way to the weights says where it is
+        message += " " + os.environ.get("MCP_IMAGEGEN_MODEL_HINT", "")
+        message = message.strip()
     return {
         "ok": False,
         "status": "error",
@@ -330,7 +337,7 @@ def validate_prompt_context(prompt: str, model_dir: Path) -> dict[str, object] |
 
 
 def check_snapshot_ready(
-    snapshot: Path | None = None, sizes: Mapping[str, int] | None = None
+    snapshot: Path | None = None, sizes: Mapping[str, int | tuple[int, ...]] | None = None
 ) -> tuple[bool, str]:
     """Check the pinned model files without attempting any network operation."""
 
@@ -342,7 +349,7 @@ def check_snapshot_ready(
         try:
             if not path.is_file():
                 return False, f"required model file is missing: {relative_path}"
-            if path.stat().st_size != expected_size:
+            if path.stat().st_size not in (expected_size if isinstance(expected_size, tuple) else (expected_size,)):
                 return False, f"model file does not match the pinned size: {relative_path}"
         except OSError:
             return False, f"required model file is unreadable: {relative_path}"
@@ -546,12 +553,32 @@ def _preview_path(output: Path) -> Path | None:
     return PREVIEW_DIR.resolve() / f"{output.stem}.jpg"
 
 
+async def _no_room() -> str:
+    """Why nothing may be drawn now, "" = go on. MCP_IMAGEGEN_ROOM_COMMAND (a JSON list) asks the program this server belongs to:
+    it knows what else is in memory. It says why on its standard output and ends with 1; any other end is no refusal."""
+
+    command = os.environ.get("MCP_IMAGEGEN_ROOM_COMMAND")
+    if not command:
+        return ""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *json.loads(command), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+        )
+        out, _ = await asyncio.wait_for(process.communicate(), 30)
+    except (OSError, ValueError, asyncio.TimeoutError):
+        return ""
+    return out.decode("utf-8", "replace").strip() if process.returncode == 1 else ""
+
+
 async def _run_worker(
     request: Mapping[str, object],
     *,
     timeout_seconds: float,
     progress: "ProgressReporter | None" = None,
 ) -> dict[str, object]:
+    refusal = await _no_room()
+    if refusal:
+        return _error("not_enough_memory", refusal)
     output_paths = [Path(str(request["output"])).resolve()]
     preview = _preview_path(output_paths[0]) if progress is not None else None
     if preview is not None:
@@ -597,7 +624,7 @@ async def _run_worker(
 
     try:
         process = await asyncio.create_subprocess_exec(
-            sys.executable,
+            WORKER_PYTHON,
             str(WORKER_PATH),
             cwd=str(PROJECT_DIR),
             env=_worker_environment(),

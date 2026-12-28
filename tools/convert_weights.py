@@ -122,13 +122,13 @@ def rewrite(src: Path, dst: Path, component: str, mflux_version: str, keep_visio
 
 
 def convert(src_dir: Path, dst_dir: Path, mflux_version: str, keep_vision: bool) -> None:
-    if dst_dir.exists():
-        shutil.rmtree(dst_dir)
+    work = dst_dir.with_name(dst_dir.name + ".making")  # gets its real name only when it is complete
+    shutil.rmtree(work, ignore_errors=True)
     for path in sorted(src_dir.rglob("*")):
         rel = path.relative_to(src_dir)
         if ".cache" in rel.parts or not path.is_file():
             continue
-        target = dst_dir / rel
+        target = work / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix == ".safetensors":
             rewrite(path, target, rel.parts[0], mflux_version, keep_vision)
@@ -136,6 +136,9 @@ def convert(src_dir: Path, dst_dir: Path, mflux_version: str, keep_vision: bool)
             continue  # the index names the original tensors; mflux then reads the directory instead
         else:
             shutil.copy2(path, target)
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    work.rename(dst_dir)
     print("done ->", dst_dir)
 
 

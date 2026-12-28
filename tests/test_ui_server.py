@@ -48,7 +48,7 @@ class UIServerTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
         self.app = ui_server.create_app()
-        self.client = TestClient(self.app)
+        self.client = TestClient(self.app, base_url="http://127.0.0.1:7860")
 
     def _create_sample_png(self, name: str, width: int = 768, height: int = 768) -> Path:
         img_path = self.generated_dir / name
@@ -207,6 +207,12 @@ class UIServerTests(unittest.TestCase):
         for bad in (2, 24, 41):
             resp = self.client.post("/api/generate", json={"prompt": "x", "steps": bad})
             self.assertEqual(resp.status_code, 422)
+
+    def test_no_other_web_site_may_use_the_page(self) -> None:
+        for headers in ({"origin": "https://example.com"}, {"origin": "null"}, {"host": "pictures.example.com"}, {"origin": "http://127.0.0.1:9999"}):
+            self.assertEqual(self.client.get("/api/status", headers=headers).status_code, 403, headers)
+            self.assertEqual(self.client.delete("/api/images/x.png", headers=headers).status_code, 403, headers)
+        self.assertEqual(self.client.get("/api/status", headers={"origin": "http://127.0.0.1:7860"}).status_code, 200)
 
     def test_unknown_aspect_ratio_is_rejected_by_the_runtime_with_a_400(self) -> None:
         error = {"ok": False, "status": "error", "error_type": "validation_error", "error": "bad ratio"}

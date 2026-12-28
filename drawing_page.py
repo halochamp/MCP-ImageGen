@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import os
 import re
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
@@ -55,6 +57,25 @@ FONT_FACES = "".join(
 )
 
 
+async def _browser_program() -> str | None:
+    """None = Playwright's own Chromium. MCP_IMAGEGEN_BROWSER_COMMAND (a JSON list) prints the program to use instead, for a
+    program that brings its own way to a browser (it may download one, hence no short limit: the caller has one)."""
+    command = os.environ.get("MCP_IMAGEGEN_BROWSER_COMMAND")
+    if not command:
+        return None
+    process = await asyncio.create_subprocess_exec(*json.loads(command), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await process.communicate()
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        raise
+    program = (out.decode(errors="replace").strip().splitlines() or [""])[-1]
+    if process.returncode or not Path(program).is_file():
+        raise RuntimeError((err.decode(errors="replace").strip().splitlines() or ["no browser was found"])[-1][:200])
+    return program
+
+
 @contextlib.asynccontextmanager
 async def open_page(
     html: str, pictures: Mapping[str, tuple[bytes, str]], width: int, height: int, scale: float = 1.0
@@ -83,7 +104,7 @@ async def open_page(
             await route.abort()
 
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True, args=["--disable-gpu", "--force-color-profile=srgb"])
+        browser = await playwright.chromium.launch(headless=True, executable_path=await _browser_program(), args=["--disable-gpu", "--force-color-profile=srgb"])
         try:
             context = await browser.new_context(
                 viewport={"width": width, "height": height}, device_scale_factor=scale, java_script_enabled=False
